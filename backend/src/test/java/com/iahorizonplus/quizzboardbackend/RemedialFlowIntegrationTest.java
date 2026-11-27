@@ -9,6 +9,7 @@ import com.iahorizonplus.quizzboardbackend.entity.UserRole;
 import com.iahorizonplus.quizzboardbackend.repository.UserRepository;
 import com.iahorizonplus.quizzboardbackend.security.JwtUtils;
 import com.iahorizonplus.quizzboardbackend.service.AiService;
+import com.iahorizonplus.quizzboardbackend.service.impl.PlanAccess;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -21,6 +22,7 @@ import org.springframework.test.web.servlet.ResultActions;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.YearMonth;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -186,6 +188,78 @@ class RemedialFlowIntegrationTest {
 
         // Un parcours n'est visible que par son propriétaire
         getAs("/remedial/" + pack.at("/id").asText(), newUser(UserRole.LEARNER)).andExpect(status().isNotFound());
+    }
+
+    @Test
+    void themeCourse_LearnerPlusOnly_GeneratedThenReadAndPractised() throws Exception {
+        when(aiService.generateThemeCourseContent(anyString())).thenReturn(generatedContent());
+        User learner = newUser(UserRole.LEARNER);
+
+        // Sans Apprenant Plus : aucun cours ne peut être demandé
+        JsonNode refused = send(postAs("/remedial/courses", Map.of("theme", "Les jointures SQL"), learner).andExpect(status().isForbidden()));
+        assertThat(refused.at("/message").asText()).contains("Apprenant Plus");
+        assertThat(send(getAs("/remedial/quota", learner)).at("/data/remaining").asInt()).isZero();
+        verify(aiService, never()).generateThemeCourseContent(anyString());
+
+        subscribeLearnerPlus(learner);
+        postAs("/remedial/courses", Map.of("theme", "ab"), learner).andExpect(status().isBadRequest());
+
+        JsonNode created = send(postAs("/remedial/courses", Map.of("theme", "  Les   jointures SQL "), learner)
+                .andExpect(status().isCreated())).at("/data");
+        assertThat(created.at("/origin").asText()).isEqualTo("THEME");
+        assertThat(created.at("/quizTitle").asText()).isEqualTo("Les jointures SQL");
+
+        JsonNode pack = waitForStatus(learner, "READY");
+        assertThat(pack.at("/status").asText()).isEqualTo("READY");
+        assertThat(pack.at("/missedNotions").size()).isZero();
+        verify(aiService).generateThemeCourseContent("Les jointures SQL");
+        verify(aiService, never()).generateRemedialContent(anyString(), anyDouble(), anyList());
+        JsonNode quota = send(getAs("/remedial/quota", learner)).at("/data");
+        assertThat(quota.at("/used").asInt()).isEqualTo(1);
+        assertThat(quota.at("/remaining").asInt()).isEqualTo(PlanAccess.LEARNER_PLUS_MONTHLY_COURSES - 1);
+
+        // Lecture : progression par chapitre (une seule fois par chapitre, chapitres existants uniquement)
+        String id = pack.at("/id").asText();
+        JsonNode read = send(postAs("/remedial/" + id + "/chapters/1/read", Map.of(), learner).andExpect(status().isOk())).at("/data");
+        assertThat(read.at("/readChapters").toString()).isEqualTo("[1]");
+        read = send(postAs("/remedial/" + id + "/chapters/1/read", Map.of(), learner).andExpect(status().isOk())).at("/data");
+        assertThat(read.at("/readChapters").toString()).isEqualTo("[1]");
+        postAs("/remedial/" + id + "/chapters/5/read", Map.of(), learner).andExpect(status().isBadRequest());
+
+        // Quiz associé : dernier score, meilleur score et maîtrise (70 % ou plus)
+        JsonNode practiced = send(postAs("/remedial/" + id + "/practice", Map.of("percentage", 50), learner)).at("/data");
+        assertThat(practiced.at("/mastered").asBoolean()).isFalse();
+        practiced = send(postAs("/remedial/" + id + "/practice", Map.of("percentage", 85), learner)).at("/data");
+        practiced = send(postAs("/remedial/" + id + "/practice", Map.of("percentage", 40), learner)).at("/data");
+        assertThat(practiced.at("/practiceAttempts").asInt()).isEqualTo(3);
+        assertThat(practiced.at("/bestPracticeScore").asDouble()).isEqualTo(85.0);
+        assertThat(practiced.at("/lastPracticeScore").asDouble()).isEqualTo(40.0);
+        assertThat(practiced.at("/mastered").asBoolean()).isTrue();
+
+        // Le cours n'est lisible que par l'apprenant qui l'a demandé
+        User other = newUser(UserRole.LEARNER);
+        subscribeLearnerPlus(other);
+        postAs("/remedial/" + id + "/chapters/1/read", Map.of(), other).andExpect(status().isNotFound());
+    }
+
+    @Test
+    void themeCourse_MonthlyQuotaIsEnforced() throws Exception {
+        User learner = newUser(UserRole.LEARNER);
+        subscribeLearnerPlus(learner);
+        User fresh = userRepository.findById(learner.getId()).orElseThrow();
+        fresh.setAiGenerationsPeriod(YearMonth.now().toString());
+        fresh.setAiGenerationsCount(PlanAccess.LEARNER_PLUS_MONTHLY_COURSES);
+        userRepository.save(fresh);
+
+        JsonNode refused = send(postAs("/remedial/courses", Map.of("theme", "Les fractions"), learner).andExpect(status().isBadRequest()));
+        assertThat(refused.at("/message").asText()).contains("quota");
+        assertThat(send(getAs("/remedial/quota", learner)).at("/data/remaining").asInt()).isZero();
+
+        // Le quota repart à zéro chaque mois
+        fresh = userRepository.findById(learner.getId()).orElseThrow();
+        fresh.setAiGenerationsPeriod(YearMonth.now().minusMonths(1).toString());
+        userRepository.save(fresh);
+        postAs("/remedial/courses", Map.of("theme", "Les fractions"), learner).andExpect(status().isCreated());
     }
 
     @Test

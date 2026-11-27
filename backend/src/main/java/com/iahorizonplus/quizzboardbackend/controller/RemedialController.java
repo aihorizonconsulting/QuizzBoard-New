@@ -3,6 +3,7 @@ package com.iahorizonplus.quizzboardbackend.controller;
 import com.iahorizonplus.quizzboardbackend.dto.response.ApiResponse;
 import com.iahorizonplus.quizzboardbackend.dto.response.LinkDto;
 import com.iahorizonplus.quizzboardbackend.dto.response.RemedialPackResponse;
+import com.iahorizonplus.quizzboardbackend.dto.response.RemedialQuotaResponse;
 import com.iahorizonplus.quizzboardbackend.exception.UnauthorizedException;
 import com.iahorizonplus.quizzboardbackend.security.UserPrincipal;
 import com.iahorizonplus.quizzboardbackend.service.impl.RemedialService;
@@ -32,6 +33,22 @@ public class RemedialController {
         return ResponseEntity.ok(ApiResponse.ok(packs, "Parcours de perfectionnement récupérés.", links(request), request.getRequestURI()));
     }
 
+    @GetMapping("/quota")
+    @Operation(summary = "Cours de perfectionnement demandés ce mois-ci et cours encore disponibles")
+    public ResponseEntity<ApiResponse<RemedialQuotaResponse>> quota(@AuthenticationPrincipal UserPrincipal currentUser, HttpServletRequest request) {
+        RemedialQuotaResponse quota = remedialService.quota(requireUser(currentUser));
+        return ResponseEntity.ok(ApiResponse.ok(quota, "Quota de cours de perfectionnement.", links(request), request.getRequestURI()));
+    }
+
+    @PostMapping("/courses")
+    @Operation(summary = "Générer un cours sur un thème ou une notion à revoir — Apprenant Plus (quota mensuel)")
+    public ResponseEntity<ApiResponse<RemedialPackResponse>> requestCourse(@RequestBody Map<String, Object> body,
+                                                                           @AuthenticationPrincipal UserPrincipal currentUser, HttpServletRequest request) {
+        Object theme = body != null ? body.get("theme") : null;
+        RemedialPackResponse pack = remedialService.requestThemeCourse(requireUser(currentUser), theme instanceof String s ? s : null);
+        return ResponseEntity.status(201).body(ApiResponse.created(pack, "Préparation du cours lancée.", links(request), request.getRequestURI()));
+    }
+
     @GetMapping("/{id}")
     @Operation(summary = "Consulter un parcours (mini-cours et quiz d'entraînement) — Apprenant Plus")
     public ResponseEntity<ApiResponse<RemedialPackResponse>> getPack(@PathVariable String id, @AuthenticationPrincipal UserPrincipal currentUser, HttpServletRequest request) {
@@ -54,6 +71,14 @@ public class RemedialController {
         double percentage = raw instanceof Number n ? n.doubleValue() : 0;
         RemedialPackResponse pack = remedialService.recordPractice(requireUser(currentUser), id, percentage);
         return ResponseEntity.ok(ApiResponse.ok(pack, "Score d'entraînement enregistré.", links(request), request.getRequestURI()));
+    }
+
+    @PostMapping("/{id}/chapters/{order}/read")
+    @Operation(summary = "Marquer un chapitre comme lu (progression dans le cours) — Apprenant Plus")
+    public ResponseEntity<ApiResponse<RemedialPackResponse>> markChapterRead(@PathVariable String id, @PathVariable int order,
+                                                                             @AuthenticationPrincipal UserPrincipal currentUser, HttpServletRequest request) {
+        RemedialPackResponse pack = remedialService.markChapterRead(requireUser(currentUser), id, order);
+        return ResponseEntity.ok(ApiResponse.ok(pack, "Chapitre marqué comme lu.", links(request), request.getRequestURI()));
     }
 
     private static String requireUser(UserPrincipal currentUser) {

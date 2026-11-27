@@ -81,6 +81,7 @@ const DEFAULT_PLANS: SubscriptionPlan[] = [
     aiGenerationsPerMonth: 0,
     features: [
       { text: 'Perfectionnement : cours et quiz de remise à niveau générés par l’IA après un quiz raté', included: true, highlight: true },
+      { text: 'Jusqu’à 10 cours par mois générés sur le thème ou la notion de votre choix, avec leur quiz', included: true, highlight: true },
       { text: 'Consultation et téléchargement de vos certificats', included: true, highlight: true },
       { text: 'Communautés d’entraide illimitées (1 avec le forfait gratuit)', included: true },
       { text: 'Accès renouvelable chaque mois', included: true },

@@ -250,7 +250,35 @@ public class AiServiceImpl implements AiService {
                    "explanation" (pourquoi la bonne réponse est juste), "choices" (2 à 4 objets avec "text" et "isCorrect").
                 Retourne UNIQUEMENT un objet JSON de la forme {"chapters": [...], "questions": [...]}.
                 """, scorePercent, quizTitle, notions);
+        return generateCourseAndPractice(prompt, quizTitle);
+    }
 
+    @Override
+    public ObjectNode generateThemeCourseContent(String theme) {
+        if (!isGeminiConfigured()) {
+            log.warn("Cours de perfectionnement non généré : clé Gemini absente.");
+            return null;
+        }
+        String prompt = String.format("""
+                Tu es un professeur particulier bienveillant et rigoureux.
+                Un apprenant souhaite apprendre ou revoir ce thème : « %s ».
+
+                Prépare en français un mini-cours progressif sur ce thème :
+                1. "chapters" : 3 chapitres courts, du plus simple au plus avancé. Pour chacun : "title",
+                   "summary" (une phrase), "content" (explication claire au format Markdown, avec un exemple
+                   concret, 150 à 300 mots), "estimatedMinutes" (nombre entier).
+                2. "questions" : 5 questions d'entraînement qui vérifient la compréhension des 3 chapitres.
+                   Pour chacune : "text", "type" ("SINGLE_CHOICE", "MULTIPLE_CHOICE" ou "TRUE_FALSE"),
+                   "explanation" (pourquoi la bonne réponse est juste), "choices" (2 à 4 objets avec "text" et "isCorrect").
+                Si le thème n'est pas un sujet d'apprentissage scolaire, universitaire ou professionnel,
+                retourne {"chapters": [], "questions": []}.
+                Retourne UNIQUEMENT un objet JSON de la forme {"chapters": [...], "questions": [...]}.
+                """, theme);
+        return generateCourseAndPractice(prompt, theme);
+    }
+
+    /** Appel à l'IA puis contrôle du contenu : chapitres non vides et questions à choix valides. */
+    private ObjectNode generateCourseAndPractice(String prompt, String subject) {
         Map<String, Object> requestBody = Map.of(
                 "contents", List.of(Map.of("parts", List.of(Map.of("text", prompt)))),
                 "generationConfig", Map.of("response_mime_type", "application/json", "temperature", 0.6)
@@ -310,13 +338,13 @@ public class AiServiceImpl implements AiService {
                 }
             }
             if (chapters.isEmpty() || questions.isEmpty()) {
-                log.warn("Remise à niveau « {} » : réponse de l'IA incomplète ({} chapitres, {} questions).", quizTitle, chapters.size(), questions.size());
+                log.warn("Perfectionnement « {} » : réponse de l'IA incomplète ({} chapitres, {} questions).", subject, chapters.size(), questions.size());
                 return null;
             }
-            log.info("Remise à niveau « {} » générée : {} chapitres, {} questions.", quizTitle, chapters.size(), questions.size());
+            log.info("Perfectionnement « {} » généré : {} chapitres, {} questions.", subject, chapters.size(), questions.size());
             return content;
         } catch (Exception e) {
-            log.warn("Remise à niveau « {} » non générée : {}", quizTitle, e.getMessage());
+            log.warn("Perfectionnement « {} » non généré : {}", subject, e.getMessage());
             return null;
         }
     }

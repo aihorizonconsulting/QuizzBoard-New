@@ -22,4 +22,10 @@ public interface AiService {
      * Renvoie null si l'IA n'est pas disponible (jamais de contenu générique de secours).
      */
     ObjectNode generateRemedialContent(String quizTitle, double scorePercent, List<String> missedNotions);
+
+    /**
+     * Cours demandé par l'apprenant sur un thème ou une notion à revoir : {"chapters": [...], "questions": [...]}.
+     * Renvoie null si l'IA n'est pas disponible ou si le thème n'est pas un sujet d'apprentissage.
+     */
+    ObjectNode generateThemeCourseContent(String theme);
 }

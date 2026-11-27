@@ -48,7 +48,9 @@ public class RemedialGenerationWorker {
         pack.setFailureReason(null);
         packRepository.save(pack);
 
-        ObjectNode content = aiService.generateRemedialContent(pack.getQuizTitle(), pack.getScorePercent(), notionsOf(pack));
+        ObjectNode content = pack.isThemeCourse()
+                ? aiService.generateThemeCourseContent(themeOf(pack))
+                : aiService.generateRemedialContent(pack.getQuizTitle(), pack.getScorePercent(), notionsOf(pack));
 
         RemedialPack current = packRepository.findById(packId).orElse(pack);
         if (content != null) {
@@ -58,9 +60,17 @@ public class RemedialGenerationWorker {
             current.setFailureReason(null);
         } else {
             current.setStatus(RemedialPack.FAILED);
-            current.setFailureReason("L'IA n'a pas pu préparer ce parcours pour le moment : relancez la préparation dans quelques minutes.");
+            current.setFailureReason(current.isThemeCourse()
+                    ? "L'IA n'a pas pu préparer ce cours : vérifiez que le thème est un sujet d'apprentissage, ou relancez la préparation dans quelques minutes."
+                    : "L'IA n'a pas pu préparer ce parcours pour le moment : relancez la préparation dans quelques minutes.");
         }
         packRepository.save(current);
+    }
+
+    /** Thème complet saisi par l'apprenant (le titre affiché peut en être une version raccourcie). */
+    private String themeOf(RemedialPack pack) {
+        List<String> notions = notionsOf(pack);
+        return notions.isEmpty() || notions.get(0).isBlank() ? pack.getQuizTitle() : notions.get(0);
     }
 
     List<String> notionsOf(RemedialPack pack) {

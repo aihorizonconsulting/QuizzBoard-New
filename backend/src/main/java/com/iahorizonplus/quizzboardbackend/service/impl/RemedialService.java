@@ -1,9 +1,12 @@
 package com.iahorizonplus.quizzboardbackend.service.impl;
 
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.iahorizonplus.quizzboardbackend.dto.response.RemedialPackResponse;
+import com.iahorizonplus.quizzboardbackend.dto.response.RemedialQuotaResponse;
 import com.iahorizonplus.quizzboardbackend.entity.*;
+import com.iahorizonplus.quizzboardbackend.exception.BadRequestException;
 import com.iahorizonplus.quizzboardbackend.exception.PlanRequiredException;
 import com.iahorizonplus.quizzboardbackend.exception.ResourceNotFoundException;
 import com.iahorizonplus.quizzboardbackend.repository.RemedialPackRepository;
@@ -17,18 +20,24 @@ import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.LocalDateTime;
+import java.time.YearMonth;
 import java.util.*;
 import java.util.stream.Collectors;
 
 /**
  * Perfectionnement : après un quiz réussi à moins de 70 %, un parcours de remise à niveau (mini-cours et
  * quiz d'entraînement) est préparé pour l'apprenant. Le parcours est créé pour tous les apprenants, mais
- * son contenu n'est généré et consultable qu'avec l'abonnement Apprenant Plus.
+ * son contenu n'est généré et consultable qu'avec l'abonnement Apprenant Plus. Avec cet abonnement,
+ * l'apprenant peut aussi demander un cours sur un thème ou une notion à revoir (quota mensuel), suivre
+ * sa lecture chapitre par chapitre et sa maîtrise au quiz d'entraînement.
  */
 @Service
 @RequiredArgsConstructor
 @Slf4j
 public class RemedialService {
+
+    /** Longueur maximale d'un thème demandé (une notion manquée reprend la question et sa bonne réponse). */
+    static final int MAX_THEME_LENGTH = 600;
 
     private final RemedialPackRepository packRepository;
     private final UserRepository userRepository;
@@ -119,7 +128,7 @@ public class RemedialService {
         return toResponse(pack, true);
     }
 
-    /** Résultat d'un quiz d'entraînement (meilleur score conservé). */
+    /** Résultat d'un quiz d'entraînement (meilleur et dernier score conservés). */
     @Transactional
     public RemedialPackResponse recordPractice(String userId, String packId, double percentage) {
         User user = requireUser(userId);
@@ -127,8 +136,110 @@ public class RemedialService {
         requireLearnerPlus(user);
         double score = Math.max(0, Math.min(100, percentage));
         pack.setPracticeAttempts(pack.getPracticeAttempts() + 1);
+        pack.setLastPracticeScore(score);
         pack.setBestPracticeScore(pack.getBestPracticeScore() == null ? score : Math.max(pack.getBestPracticeScore(), score));
         return toResponse(packRepository.save(pack), true);
+    }
+
+    /** Cours demandés ce mois-ci par l'apprenant et cours encore disponibles. */
+    @Transactional(readOnly = true)
+    public RemedialQuotaResponse quota(String userId) {
+        User user = requireUser(userId);
+        boolean plus = PlanAccess.hasLearnerPlus(user);
+        int limit = PlanAccess.LEARNER_PLUS_MONTHLY_COURSES;
+        int used = AiServiceImpl.aiCreditsUsedThisMonth(user);
+        return new RemedialQuotaResponse(plus, used, limit, plus ? Math.max(0, limit - used) : 0);
+    }
+
+    /**
+     * Cours demandé par l'apprenant sur un thème ou une notion à revoir (Apprenant Plus, quota mensuel).
+     * La même demande encore en préparation est renvoyée telle quelle, sans consommer le quota ; une
+     * préparation qui échoue peut être relancée sans le consommer non plus.
+     */
+    @Transactional
+    public RemedialPackResponse requestThemeCourse(String userId, String rawTheme) {
+        User user = requireUser(userId);
+        requireLearnerPlus(user);
+        String theme = normalizeTheme(rawTheme);
+        String title = truncate(theme, 120);
+
+        Optional<RemedialPack> inProgress = packRepository.findByUserIdOrderByUpdatedAtDesc(userId).stream()
+                .filter(p -> p.isThemeCourse() && title.equalsIgnoreCase(p.getQuizTitle())
+                        && (RemedialPack.PENDING.equals(p.getStatus()) || RemedialPack.GENERATING.equals(p.getStatus())))
+                .findFirst();
+        if (inProgress.isPresent()) {
+            return toResponse(inProgress.get(), true);
+        }
+
+        int limit = PlanAccess.LEARNER_PLUS_MONTHLY_COURSES;
+        int used = AiServiceImpl.aiCreditsUsedThisMonth(user);
+        if (used >= limit) {
+            throw new BadRequestException("quota", "Vous avez déjà demandé " + limit
+                    + " cours ce mois-ci : votre quota Apprenant Plus sera renouvelé le 1er du mois prochain.");
+        }
+        user.setAiGenerationsPeriod(YearMonth.now().toString());
+        user.setAiGenerationsCount(used + 1);
+        userRepository.save(user);
+
+        RemedialPack pack = packRepository.save(RemedialPack.builder()
+                .userId(userId)
+                .quizId("theme-" + UUID.randomUUID())
+                .quizTitle(title)
+                .origin(RemedialPack.ORIGIN_THEME)
+                .missedNotions(toJson(List.of(theme)))
+                .missedCount(0)
+                .build());
+        log.info("Cours de perfectionnement demandé par {} : « {} » ({}/{} ce mois-ci).", user.getEmail(), title, used + 1, limit);
+        generateAfterCommit(pack.getId());
+        return toResponse(pack, true);
+    }
+
+    /** Chapitre lu par l'apprenant (progression dans le cours). */
+    @Transactional
+    public RemedialPackResponse markChapterRead(String userId, String packId, int chapterOrder) {
+        User user = requireUser(userId);
+        RemedialPack pack = ownedPack(userId, packId);
+        requireLearnerPlus(user);
+        if (!RemedialPack.READY.equals(pack.getStatus())) {
+            throw new BadRequestException("status", "Ce cours est encore en préparation.");
+        }
+        if (chapterOrder < 1 || chapterOrder > chapterCount(pack)) {
+            throw new BadRequestException("chapter", "Ce chapitre n'existe pas dans ce cours.");
+        }
+        TreeSet<Integer> read = new TreeSet<>(readChaptersOf(pack));
+        if (read.add(chapterOrder)) {
+            pack.setReadChapters(toJson(read));
+            pack = packRepository.save(pack);
+        }
+        return toResponse(pack, true);
+    }
+
+    private static String normalizeTheme(String raw) {
+        String theme = raw == null ? "" : raw.trim().replaceAll("\\s+", " ");
+        if (theme.length() < 3) {
+            throw new BadRequestException("theme", "Précisez le thème ou la notion à revoir (au moins 3 caractères).");
+        }
+        if (theme.length() > MAX_THEME_LENGTH) {
+            throw new BadRequestException("theme", "Le thème est trop long (" + MAX_THEME_LENGTH + " caractères au maximum).");
+        }
+        return theme;
+    }
+
+    private int chapterCount(RemedialPack pack) {
+        try {
+            return pack.getContent() == null ? 0 : objectMapper.readTree(pack.getContent()).path("chapters").size();
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    private List<Integer> readChaptersOf(RemedialPack pack) {
+        try {
+            return pack.getReadChapters() == null ? List.of()
+                    : objectMapper.readValue(pack.getReadChapters(), new TypeReference<List<Integer>>() {});
+        } catch (Exception e) {
+            return List.of();
+        }
     }
 
     private boolean needsGeneration(RemedialPack pack) {
@@ -180,10 +291,15 @@ public class RemedialService {
                 log.warn("Contenu illisible pour le parcours {} : {}", pack.getId(), e.getMessage());
             }
         }
+        boolean mastered = pack.getBestPracticeScore() != null && pack.getBestPracticeScore() >= LearningStatsService.PASS_THRESHOLD;
+        // Pour un cours demandé sur un thème, la « notion » est le thème lui-même : rien à afficher comme manqué
+        List<String> notions = plus && !pack.isThemeCourse() ? worker.notionsOf(pack) : List.of();
         return new RemedialPackResponse(pack.getId(), pack.getQuizId(), pack.getQuizTitle(), pack.getScorePercent(),
                 pack.getMissedCount(), pack.getStatus(), !plus, plus ? pack.getFailureReason() : null,
                 pack.getBestPracticeScore(), pack.getPracticeAttempts(), pack.getCreatedAt(), pack.getUpdatedAt(),
-                pack.getReadyAt(), plus ? worker.notionsOf(pack) : List.of(), content);
+                pack.getReadyAt(), notions, content,
+                pack.isThemeCourse() ? RemedialPack.ORIGIN_THEME : RemedialPack.ORIGIN_QUIZ,
+                readChaptersOf(pack), pack.getLastPracticeScore(), mastered);
     }
 
     private RemedialPack ownedPack(String userId, String packId) {
@@ -202,7 +318,7 @@ public class RemedialService {
         }
     }
 
-    private String toJson(List<String> values) {
+    private String toJson(Collection<?> values) {
         try {
             return objectMapper.writeValueAsString(values);
         } catch (Exception e) {
