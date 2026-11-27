@@ -166,16 +166,21 @@ export class LiveSessionService {
 
   async findBackendLiveSessionByPin(pin: string): Promise<BackendLiveSession | null> {
     try {
-      const cleanPin = pin.trim().replace(/\s+/g, '');
-      const response = await firstValueFrom(
-        this.http.get<any>(`${environment.apiUrl}/live-sessions/pin/${encodeURIComponent(cleanPin)}`)
-      );
-      const session = this.unwrap(response);
-      this.upsertRecord(session);
-      return session;
+      return await this.getBackendLiveSessionByPin(pin);
     } catch {
       return null;
     }
+  }
+
+  /** Session Live du PIN (y compris terminée) ; l'erreur HTTP est propagée (404 : aucun Live avec ce PIN). */
+  async getBackendLiveSessionByPin(pin: string): Promise<BackendLiveSession> {
+    const cleanPin = pin.trim().replace(/\s+/g, '');
+    const response = await firstValueFrom(
+      this.http.get<any>(`${environment.apiUrl}/live-sessions/pin/${encodeURIComponent(cleanPin)}`)
+    );
+    const session = this.unwrap(response);
+    this.upsertRecord(session);
+    return session;
   }
 
   async joinBackendLiveSession(id: string, player: { nickname?: string; email?: string; matricule?: string }): Promise<BackendLiveSession> {

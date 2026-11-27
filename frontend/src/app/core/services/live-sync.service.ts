@@ -2,6 +2,9 @@ import { Injectable, signal, inject } from '@angular/core';
 import { Quiz, LiveQuizSession, LiveSessionPlayer } from '../models/quiz.model';
 import { QuizPlayerModalService } from './quiz-player-modal.service';
 import { LiveSessionService } from './live-session.service';
+import { ToastService } from './toast.service';
+
+const LIVE_ENDED_BEFORE_START = "Le Live a été arrêté par l'enseignant avant son lancement.";
 
 export interface WaitingParticipant {
   pin: string;
@@ -30,6 +33,7 @@ export interface LiveSyncMessage {
 export class LiveSyncService {
   private quizPlayerModalService = inject(QuizPlayerModalService);
   private liveSessionService = inject(LiveSessionService);
+  private toast = inject(ToastService);
 
   private channel: BroadcastChannel | null = null;
   private messageListeners: ((msg: LiveSyncMessage) => void)[] = [];
@@ -133,6 +137,7 @@ export class LiveSyncService {
       } else if (msg.type === 'SESSION_ENDED' || msg.type === 'GAME_STOPPED') {
         this.stopWaitingPoll();
         this.waitingParticipant.set(null);
+        this.toast.info(LIVE_ENDED_BEFORE_START);
       }
     }
   }
@@ -182,8 +187,12 @@ export class LiveSyncService {
         return;
       }
 
-      const backendLive = await this.liveSessionService.findBackendLiveSessionByPin(currentWaiting.pin);
-      if (!backendLive) return;
+      // Session suivie par son identifiant (un PIN peut être réattribué plus tard à un autre Live)
+      const backendLive = currentWaiting.liveSessionId
+        ? await this.liveSessionService.getBackendLiveSession(currentWaiting.liveSessionId).catch(() => null)
+        : await this.liveSessionService.findBackendLiveSessionByPin(currentWaiting.pin);
+      // L'élève a pu quitter la salle d'attente pendant la requête
+      if (!backendLive || this.waitingParticipant()?.player.id !== currentWaiting.player.id) return;
 
       if (backendLive.status === 'IN_PROGRESS') {
         this.stopWaitingPoll();
@@ -192,6 +201,7 @@ export class LiveSyncService {
       } else if (backendLive.status === 'FINISHED') {
         this.stopWaitingPoll();
         this.waitingParticipant.set(null);
+        this.toast.info(LIVE_ENDED_BEFORE_START);
       }
     }, 2000);
   }

@@ -3,7 +3,8 @@ import { CommonModule } from '@angular/common';
 import { RouterLink, Router } from '@angular/router';
 import { FormsModule } from '@angular/forms';
 import { QuizService } from '../../../core/services/quiz.service';
-import { QuizPlayerModalService } from '../../../core/services/quiz-player-modal.service';
+import { JOIN_MESSAGES, JoinCodeService } from '../../../core/services/join-code.service';
+import { JoinModalService } from '../../../core/services/join-modal.service';
 import { IconComponent } from '../../../shared/components/icon/icon.component';
 import { PlatformStats } from '../../../core/models/platform-stats.model';
 
@@ -78,9 +79,9 @@ interface FaqItem {
                   (input)="clearPinError()"
                   required>
               </div>
-              <button type="submit" class="btn btn-primary btn-lg">
+              <button type="submit" class="btn btn-primary btn-lg" [disabled]="isCheckingPin">
                 <app-icon name="play" [size]="15" color="var(--color-navy)"></app-icon>
-                <span>Rejoindre la partie</span>
+                <span>{{ isCheckingPin ? 'Recherche du Live...' : 'Rejoindre la partie' }}</span>
               </button>
             </form>
             @if (pinError) {
@@ -1004,12 +1005,14 @@ interface FaqItem {
 export class LandingComponent implements OnInit {
   private router = inject(Router);
   private quizService = inject(QuizService);
-  private quizPlayerModalService = inject(QuizPlayerModalService);
+  private joinCodeService = inject(JoinCodeService);
+  private joinModalService = inject(JoinModalService);
   private cdr = inject(ChangeDetectorRef);
 
   stats = signal<PlatformStats | null>(null);
   pinCode = '';
   pinError = '';
+  isCheckingPin = false;
   openFaqIndex: number | null = 0;
 
   ngOnInit(): void {
@@ -1049,18 +1052,29 @@ export class LandingComponent implements OnInit {
     this.pinError = '';
   }
 
-  joinWithPin() {
+  /**
+   * Vérifie le code auprès du serveur puis ouvre la fenêtre « Rejoindre » (prénom et email) avec ce code :
+   * l'élève entre alors en salle d'attente et le quiz ne démarre qu'au lancement du Live par l'enseignant.
+   */
+  async joinWithPin() {
     this.pinError = '';
     const pin = this.pinCode.trim();
     if (!pin) {
-      this.pinError = 'Veuillez saisir un code PIN ou code de partage.';
+      this.pinError = JOIN_MESSAGES.empty;
       return;
     }
-    const quiz = this.quizService.findQuizByCodeOrPin(pin);
-    if (quiz) {
-      this.quizPlayerModalService.open(quiz);
-    } else {
-      this.pinError = 'Code PIN ou code de partage introuvable. Aucun quiz actif correspondant.';
+    this.isCheckingPin = true;
+    try {
+      const result = await this.joinCodeService.resolve(pin);
+      const error = this.joinCodeService.errorFor(result);
+      if (error) {
+        this.pinError = error;
+        return;
+      }
+      this.joinModalService.open(pin);
+    } finally {
+      this.isCheckingPin = false;
+      this.cdr.markForCheck();
     }
   }
 

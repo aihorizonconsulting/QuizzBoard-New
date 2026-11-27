@@ -173,6 +173,10 @@ export type IconName =
           <path d="m15 9-6 6"/>
           <path d="m9 9 6 6"/>
         }
+        @case ('x') {
+          <path d="M18 6 6 18"/>
+          <path d="m6 6 12 12"/>
+        }
         @case ('file-text') {
           <path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/>
           <path d="M14 2v4a2 2 0 0 0 2 2h4"/>

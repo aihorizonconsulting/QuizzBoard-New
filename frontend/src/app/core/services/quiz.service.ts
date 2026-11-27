@@ -212,6 +212,21 @@ export class QuizService {
     }
   }
 
+  /** Quiz d'une session Live, relu sur le serveur (questions à jour) ; copie locale si le serveur ne répond pas. */
+  async fetchQuizForLive(quizId: string): Promise<Quiz | null> {
+    try {
+      const resp = await firstValueFrom(
+        this.http.get<any>(`${environment.apiUrl}/quizzes/${encodeURIComponent(quizId)}`)
+      );
+      const quiz: Quiz = resp?.data || resp;
+      if (quiz && quiz.id) {
+        this.quizzes.update(list => list.some(q => q.id === quiz.id) ? list.map(q => q.id === quiz.id ? quiz : q) : [...list, quiz]);
+        return quiz;
+      }
+    } catch {}
+    return this.quizzes().find(q => q.id === quizId) ?? null;
+  }
+
   private replaceQuiz(saved: Quiz): Quiz {
     this.quizzes.update(list => list.some(q => q.id === saved.id)
       ? list.map(q => q.id === saved.id ? saved : q)

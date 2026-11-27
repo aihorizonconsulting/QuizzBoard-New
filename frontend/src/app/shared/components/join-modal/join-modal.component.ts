@@ -1,13 +1,14 @@
-import { Component, inject } from '@angular/core';
+import { Component, effect, inject, signal, untracked } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { Router } from '@angular/router';
+import { HttpErrorResponse } from '@angular/common/http';
 import { JoinModalService } from '../../../core/services/join-modal.service';
 import { QuizPlayerModalService } from '../../../core/services/quiz-player-modal.service';
 import { QuizService } from '../../../core/services/quiz.service';
 import { AuthService } from '../../../core/services/auth.service';
 import { LiveSyncService } from '../../../core/services/live-sync.service';
-import { LiveSessionService } from '../../../core/services/live-session.service';
+import { BackendLiveSession, LiveSessionService } from '../../../core/services/live-session.service';
+import { JOIN_MESSAGES, JoinCodeService } from '../../../core/services/join-code.service';
 import { IconComponent } from '../icon/icon.component';
 
 @Component({
@@ -29,89 +30,93 @@ import { IconComponent } from '../icon/icon.component';
               <app-icon name="play" [size]="24" color="var(--color-navy)"></app-icon>
             </div>
             <h2 class="modal-title">Rejoindre un Quiz Live</h2>
-            <p class="modal-subtitle">Entrez le code PIN ou le code de partage communiqué par votre formateur.</p>
+            <p class="modal-subtitle">Entrez le code PIN communiqué par votre enseignant. Vous patienterez en salle d'attente jusqu'à ce qu'il lance le Live.</p>
           </div>
 
           <!-- Form -->
           <form (ngSubmit)="handleJoin()" class="join-form">
             <div class="form-group">
-              <label class="form-label">Code PIN ou Code de Partage *</label>
+              <label class="form-label">Code PIN ou code de partage *</label>
               <div class="input-icon-wrap">
                 <app-icon name="zap" [size]="16" color="var(--color-navy)" class="field-icon"></app-icon>
-                <input 
-                  type="text" 
-                  [(ngModel)]="code" 
-                  name="code" 
-                  placeholder="ex: 842 109 ou JS-2026-PRO" 
-                  class="giant-pin-input" 
-                  [class.input-error]="codeError"
-                  (input)="clearCodeError()"
-                  autofocus
+                <input
+                  type="text"
+                  [ngModel]="code()"
+                  (ngModelChange)="code.set($event); codeError.set('')"
+                  name="code"
+                  placeholder="ex: 842 109"
+                  class="giant-pin-input"
+                  [class.input-error]="codeError()"
+                  autocomplete="off"
+                  inputmode="text"
                   required>
               </div>
-              @if (codeError) {
+              @if (codeError()) {
                 <span class="field-error-msg">
                   <app-icon name="alert" [size]="13" color="var(--color-danger)"></app-icon>
-                  <span>{{ codeError }}</span>
+                  <span>{{ codeError() }}</span>
                 </span>
               }
             </div>
 
             <div class="form-group">
-              <label class="form-label">Votre Prénom ou Pseudo *</label>
+              <label class="form-label">Votre prénom ou pseudo *</label>
               <div class="input-icon-wrap">
                 <app-icon name="user" [size]="16" color="var(--color-text-secondary)" class="field-icon"></app-icon>
-                <input 
-                  type="text" 
-                  [(ngModel)]="nickname" 
-                  name="nickname" 
-                  placeholder="ex: Fatou Sow" 
-                  class="input-field" 
-                  [class.input-error]="nicknameError"
-                  (input)="clearNicknameError()"
+                <input
+                  type="text"
+                  [ngModel]="nickname()"
+                  (ngModelChange)="nickname.set($event); nicknameError.set('')"
+                  name="nickname"
+                  placeholder="ex: Fatou Sow"
+                  class="input-field"
+                  [class.input-error]="nicknameError()"
+                  autocomplete="name"
                   required>
               </div>
-              @if (nicknameError) {
+              @if (nicknameError()) {
                 <span class="field-error-msg">
                   <app-icon name="alert" [size]="13" color="var(--color-danger)"></app-icon>
-                  <span>{{ nicknameError }}</span>
+                  <span>{{ nicknameError() }}</span>
                 </span>
               }
             </div>
 
             <div class="form-group">
-              <label class="form-label">Votre Adresse Email * <small style="color: var(--color-text-secondary); font-weight: normal;">(Pour recevoir votre score & rang)</small></label>
+              <label class="form-label">Votre adresse email * <small style="color: var(--color-text-secondary); font-weight: normal;">(pour recevoir votre score et votre rang)</small></label>
               <div class="input-icon-wrap">
                 <app-icon name="mail" [size]="16" color="var(--color-text-secondary)" class="field-icon"></app-icon>
                 <input
                   type="email"
-                  [(ngModel)]="email"
+                  [ngModel]="email()"
+                  (ngModelChange)="email.set($event); emailError.set('')"
                   name="email"
                   placeholder="ex: fatou.sow@etudiant.univ.sn"
                   class="input-field"
-                  [class.input-error]="emailError"
-                  (input)="clearEmailError()"
+                  [class.input-error]="emailError()"
+                  autocomplete="email"
+                  inputmode="email"
                   required>
               </div>
-              @if (emailError) {
+              @if (emailError()) {
                 <span class="field-error-msg">
                   <app-icon name="alert" [size]="13" color="var(--color-danger)"></app-icon>
-                  <span>{{ emailError }}</span>
+                  <span>{{ emailError() }}</span>
                 </span>
               }
             </div>
 
-            <button 
-              type="submit" 
-              class="btn btn-primary btn-full btn-lg" 
-              [class.is-loading]="isJoining"
-              [disabled]="isJoining">
-              @if (isJoining) {
+            <button
+              type="submit"
+              class="btn btn-primary btn-full btn-lg"
+              [class.is-loading]="isJoining()"
+              [disabled]="isJoining()">
+              @if (isJoining()) {
                 <span class="btn-spinner"></span>
-                <span>Connexion à l'arène...</span>
+                <span>Recherche du Live...</span>
               } @else {
                 <app-icon name="play" [size]="17" color="var(--color-navy)"></app-icon>
-                <span>Démarrer la Partie</span>
+                <span>Rejoindre la partie</span>
               }
             </button>
           </form>
@@ -297,143 +302,131 @@ export class JoinModalComponent {
   private authService = inject(AuthService);
   private liveSyncService = inject(LiveSyncService);
   private liveSessionService = inject(LiveSessionService);
+  private joinCodeService = inject(JoinCodeService);
 
-  code = '';
-  nickname = this.getDefaultNickname();
-  email = this.getDefaultEmail();
-  isJoining = false;
-  codeError = '';
-  nicknameError = '';
-  emailError = '';
+  code = signal('');
+  nickname = signal('');
+  email = signal('');
+  isJoining = signal(false);
+  codeError = signal('');
+  nicknameError = signal('');
+  emailError = signal('');
 
-  private getDefaultNickname(): string {
+  constructor() {
+    // À chaque ouverture : code déjà saisi sur la page d'accueil et identité du compte connecté
+    effect(() => {
+      if (this.joinModalService.isOpen()) {
+        untracked(() => this.prepareForm());
+      }
+    });
+  }
+
+  private prepareForm(): void {
     const user = this.authService.currentUser();
-    if (user && user.prenom) {
-      return `${user.prenom} ${user.nom}`.trim();
+    this.code.set(this.joinModalService.prefilledCode());
+    if (user) {
+      this.nickname.set(`${user.prenom || ''} ${user.nom || ''}`.trim() || this.nickname());
+      this.email.set(user.email || this.email());
     }
-    return 'Fatou Sow';
+    this.clearErrors();
   }
 
-  private getDefaultEmail(): string {
-    const user = this.authService.currentUser();
-    return user?.email || '';
-  }
-
-  clearCodeError() {
-    this.codeError = '';
-  }
-
-  clearNicknameError() {
-    this.nicknameError = '';
-  }
-
-  clearEmailError() {
-    this.emailError = '';
+  private clearErrors(): void {
+    this.codeError.set('');
+    this.nicknameError.set('');
+    this.emailError.set('');
   }
 
   close() {
-    this.codeError = '';
-    this.nicknameError = '';
-    this.emailError = '';
+    this.clearErrors();
     this.joinModalService.close();
   }
 
   async handleJoin() {
-    this.codeError = '';
-    this.nicknameError = '';
-    this.emailError = '';
+    this.clearErrors();
+    const code = this.code().trim();
+    const player = { nickname: this.nickname().trim(), email: this.email().trim() };
 
-    if (!this.code.trim()) {
-      this.codeError = 'Veuillez renseigner le code PIN ou code de partage.';
+    if (!code) {
+      this.codeError.set(JOIN_MESSAGES.empty);
     }
-    if (!this.nickname.trim()) {
-      this.nicknameError = 'Veuillez renseigner votre nom ou pseudonyme.';
+    if (!player.nickname) {
+      this.nicknameError.set('Veuillez renseigner votre prénom ou un pseudo.');
     }
     // L'email est obligatoire : chaque participant reçoit son score et son rang par email
-    if (!this.email.trim()) {
-      this.emailError = 'Veuillez renseigner votre email pour recevoir vos résultats.';
-    } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(this.email.trim())) {
-      this.emailError = 'Veuillez saisir une adresse email valide.';
+    if (!player.email) {
+      this.emailError.set('Veuillez renseigner votre email pour recevoir vos résultats.');
+    } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(player.email)) {
+      this.emailError.set('Veuillez saisir une adresse email valide.');
     }
+    if (this.codeError() || this.nicknameError() || this.emailError()) return;
 
-    if (this.codeError || this.nicknameError || this.emailError) return;
-
-    this.isJoining = true;
+    this.isJoining.set(true);
     try {
-      const backendLive = await this.liveSessionService.findBackendLiveSessionByPin(this.code);
-      if (backendLive) {
-        const playerPayload = {
-          nickname: this.nickname.trim(),
-          email: this.email.trim()
-        };
-        const joinedLive = await this.liveSessionService.joinBackendLiveSession(backendLive.id, playerPayload);
-        const live = this.liveSessionService.toLiveQuizSession(joinedLive);
-        this.quizService.activeLiveSession.set(live);
-        this.liveSyncService.saveSessionState(live);
-
-        const targetQuiz = await this.quizService.fetchQuizByCodeOrPin(live.quizId);
-        if (!targetQuiz) {
-          this.codeError = 'Live trouvé, mais le quiz associé est introuvable.';
-          return;
-        }
-
-        const playerId = joinedLive.players.find(p => p.email === playerPayload.email || p.nickname === playerPayload.nickname)?.id || 'p-' + Date.now();
-
-        if (live.status === 'LOBBY') {
-          this.liveSyncService.joinWaitingRoom(targetQuiz, live.pin, {
-            id: playerId,
-            nickname: playerPayload.nickname,
-            email: playerPayload.email
-          }, joinedLive.id);
-          this.close();
-          return;
-        }
-
-        this.close();
-        this.quizPlayerModalService.open(targetQuiz, {
-          ...playerPayload,
-          live: { sessionId: joinedLive.id, playerId, timePerQuestionSeconds: joinedLive.timePerQuestionSeconds }
-        });
+      const result = await this.joinCodeService.resolve(code);
+      const error = this.joinCodeService.errorFor(result);
+      if (error) {
+        this.codeError.set(error);
         return;
       }
-
-      const targetQuiz = await this.quizService.fetchQuizByCodeOrPin(this.code);
-      if (targetQuiz) {
-        const cleanInput = this.code.trim().replace(/\s+/g, '').toLowerCase();
-        let live = this.quizService.activeLiveSession() || this.liveSyncService.getSessionState();
-
-        const playerPayload = {
-          id: 'p-' + Date.now(),
-          nickname: this.nickname.trim(),
-          email: this.email.trim()
-        };
-
-        // Si le code correspond à une session Live active
-        if (live && live.pin.replace(/\s+/g, '').toLowerCase() === cleanInput) {
-          this.quizService.addPlayerToLive(playerPayload);
-
-          if (live.status === 'LOBBY') {
-            // L'apprenant est placé dans la salle d'attente synchronisée
-            // Le quiz s'ouvrira simultanément dès que l'enseignant lance le live !
-            this.liveSyncService.joinWaitingRoom(targetQuiz, live.pin, playerPayload);
-            this.close();
-            return;
-          }
-        }
-
-        // Quiz individuel ou session Live déjà lancée : ouverture directe
+      if (result.kind === 'quiz') {
+        // Code de partage d'un quiz individuel (hors Live) : le quiz s'ouvre directement
         this.close();
-        this.quizPlayerModalService.open(targetQuiz, {
-          nickname: this.nickname.trim(),
-          email: this.email.trim()
-        });
-      } else {
-        this.codeError = 'Code PIN ou code de quiz invalide. Aucun quiz actif correspondant.';
+        this.quizPlayerModalService.open(result.quiz, player);
+        return;
       }
-    } catch {
-      this.codeError = 'Erreur lors de la recherche du quiz. Veuillez vérifier votre connexion.';
+      if (result.kind === 'live') {
+        await this.joinLive(result.session, player);
+      }
     } finally {
-      this.isJoining = false;
+      this.isJoining.set(false);
     }
   }
+
+  /**
+   * Inscrit l'élève dans la session Live. Tant que l'enseignant n'a pas lancé le Live, l'élève attend
+   * en salle d'attente : le quiz s'ouvre seulement au lancement. Arrivé après le lancement, il commence aussitôt.
+   */
+  private async joinLive(session: BackendLiveSession, player: { nickname: string; email: string }): Promise<void> {
+    let joined: BackendLiveSession;
+    try {
+      joined = await this.liveSessionService.joinBackendLiveSession(session.id, player);
+    } catch (err) {
+      this.codeError.set(joinErrorMessage(err));
+      return;
+    }
+
+    const quiz = await this.quizService.fetchQuizForLive(joined.quizId);
+    if (!quiz) {
+      this.codeError.set("Le Live existe, mais son quiz n'est plus disponible. Prévenez votre enseignant.");
+      return;
+    }
+
+    const email = player.email.toLowerCase();
+    const me = joined.players.find(p => (p.email || '').toLowerCase() === email)
+      ?? joined.players.find(p => p.nickname === player.nickname);
+    const playerId = me?.id || 'p-' + Date.now();
+
+    this.close();
+    if (joined.status === 'LOBBY') {
+      this.liveSyncService.joinWaitingRoom(quiz, joined.pin, { id: playerId, ...player }, joined.id);
+      return;
+    }
+    this.quizPlayerModalService.open(quiz, {
+      ...player,
+      live: { sessionId: joined.id, playerId, timePerQuestionSeconds: joined.timePerQuestionSeconds }
+    });
+  }
+}
+
+/** Message affiché quand l'inscription au Live est refusée par le serveur. */
+function joinErrorMessage(err: unknown): string {
+  if (err instanceof HttpErrorResponse) {
+    if (err.status === 0 || err.status >= 500) return JOIN_MESSAGES.network;
+    const message: string = (err as any).userFriendlyMessage || '';
+    if (/termin/i.test(message)) return JOIN_MESSAGES.finished;
+    if (err.status === 404) return JOIN_MESSAGES.notFound;
+    if (message) return message;
+  }
+  return JOIN_MESSAGES.network;
 }

@@ -46,6 +46,9 @@ public class LiveSessionServiceImpl implements LiveSessionService {
 
     private static final String LIVE_SESSION_KEY_PREFIX = "quizzboard:live-session:";
     private static final String LIVE_SESSION_KEY_PATTERN = LIVE_SESSION_KEY_PREFIX + "*";
+    private static final String PIN_NOT_FOUND = "Aucun Live ne correspond à ce code PIN.";
+    /** Un Live terminé reste reconnu par son PIN pendant ce délai (message « Live terminé » pour l'élève). */
+    private static final long FINISHED_PIN_LOOKUP_HOURS = 24;
 
     // Mapper dédié au stockage Redis (sérialisation par champs). Volontairement pas un bean Spring :
     // un ObjectMapper déclaré en bean remplace celui de Spring Boot pour toute l'API REST
@@ -103,19 +106,35 @@ public class LiveSessionServiceImpl implements LiveSessionService {
         return toResponse(findById(id));
     }
 
+    /**
+     * Session Live correspondant au PIN : une session en cours ou en salle d'attente en priorité ; à défaut,
+     * la dernière session terminée avec ce PIN (créée depuis moins de 24 h), pour que l'élève sache que le
+     * Live est fini plutôt que de lire « introuvable ».
+     */
     @Override
     public LiveSessionResponse getSessionByPin(String pin) {
         String cleanPin = clean(pin);
+        if (cleanPin.isEmpty()) {
+            throw new ResourceNotFoundException(PIN_NOT_FOUND);
+        }
         LiveSessionState redisState = findByPinFromRedis(cleanPin);
-        if (redisState != null) {
+        if (redisState != null && !isFinished(redisState)) {
             return toResponse(redisState);
         }
-        return sessions.values().stream()
-                .filter(s -> clean(s.pin).equals(cleanPin))
+        Optional<LiveSessionState> active = sessions.values().stream()
+                .filter(s -> clean(s.pin).equals(cleanPin) && !isFinished(s))
                 .findFirst()
-                .or(() -> findActiveByPinFromDatabase(cleanPin))
+                .or(() -> findActiveByPinFromDatabase(cleanPin));
+        if (active.isPresent()) {
+            return toResponse(active.get());
+        }
+        return Optional.ofNullable(redisState)
+                .or(() -> sessions.values().stream()
+                        .filter(s -> clean(s.pin).equals(cleanPin))
+                        .max(Comparator.comparing(s -> Objects.requireNonNullElse(s.createdAt, LocalDateTime.MIN))))
+                .or(() -> findRecentByPinFromDatabase(cleanPin))
                 .map(this::toResponse)
-                .orElseThrow(() -> new ResourceNotFoundException("Session Live introuvable avec ce PIN."));
+                .orElseThrow(() -> new ResourceNotFoundException(PIN_NOT_FOUND));
     }
 
     @Override
@@ -155,11 +174,7 @@ public class LiveSessionServiceImpl implements LiveSessionService {
                 throw new BadRequestException("status", "Cette session Live est déjà terminée.");
             }
             final String joinedNickname = nickname != null ? nickname : "Participant #" + (state.players.size() + 1);
-            boolean alreadyJoined = state.players.stream().anyMatch(p ->
-                    (email != null && email.equalsIgnoreCase(p.email)) ||
-                    (matricule != null && matricule.equalsIgnoreCase(p.matricule)) ||
-                    joinedNickname.equalsIgnoreCase(p.nickname)
-            );
+            boolean alreadyJoined = state.players.stream().anyMatch(p -> samePlayer(p, email, matricule, joinedNickname));
             if (!alreadyJoined) {
                 LivePlayerState player = new LivePlayerState();
                 player.id = "p-" + UUID.randomUUID();
@@ -296,6 +311,25 @@ public class LiveSessionServiceImpl implements LiveSessionService {
         }
     }
 
+    /**
+     * Un joueur qui rejoint de nouveau (rechargement de la page, autre appareil) est reconnu par son email,
+     * sinon par son matricule. Le pseudo seul ne suffit que pour les joueurs sans email ni matricule :
+     * deux élèves peuvent porter le même prénom.
+     */
+    private static boolean samePlayer(LivePlayerState player, String email, String matricule, String nickname) {
+        if (email != null) {
+            return email.equalsIgnoreCase(player.email);
+        }
+        if (matricule != null) {
+            return matricule.equalsIgnoreCase(player.matricule);
+        }
+        return player.email == null && player.matricule == null && nickname.equalsIgnoreCase(player.nickname);
+    }
+
+    private static boolean isFinished(LiveSessionState state) {
+        return "FINISHED".equals(state.status);
+    }
+
     private Object lockFor(String id) {
         return locks.computeIfAbsent(id, key -> new Object());
     }
@@ -405,22 +439,32 @@ public class LiveSessionServiceImpl implements LiveSessionService {
         }
     }
 
+    /** Session Redis portant ce PIN : une session non terminée en priorité, sinon la plus récente. */
     private LiveSessionState findByPinFromRedis(String cleanPin) {
         try {
             Set<String> keys = redisTemplate.keys(LIVE_SESSION_KEY_PATTERN);
             if (keys == null || keys.isEmpty()) {
                 return null;
             }
+            LiveSessionState best = null;
             for (String key : keys) {
                 String raw = redisTemplate.opsForValue().get(key);
                 if (raw == null) continue;
                 LiveSessionState state = REDIS_MAPPER.readValue(raw, LiveSessionState.class);
-                if (clean(state.pin).equals(cleanPin)) {
-                    sessions.put(state.id, state);
-                    return state;
+                if (!clean(state.pin).equals(cleanPin)) continue;
+                if (!isFinished(state)) {
+                    best = state;
+                    break;
+                }
+                if (best == null || Objects.requireNonNullElse(state.createdAt, LocalDateTime.MIN)
+                        .isAfter(Objects.requireNonNullElse(best.createdAt, LocalDateTime.MIN))) {
+                    best = state;
                 }
             }
-            return null;
+            if (best != null) {
+                sessions.put(best.id, best);
+            }
+            return best;
         } catch (DataAccessException ex) {
             log.warn("Redis indisponible pour la recherche Live par PIN, fallback mémoire actif.");
             return null;
@@ -476,6 +520,17 @@ public class LiveSessionServiceImpl implements LiveSessionService {
                     .map(this::fromRecord);
         } catch (DataAccessException ex) {
             log.warn("Base indisponible pour la recherche Live par PIN.");
+            return Optional.empty();
+        }
+    }
+
+    private Optional<LiveSessionState> findRecentByPinFromDatabase(String cleanPin) {
+        try {
+            return recordRepository.findFirstByPinCodeAndCreatedAtAfterOrderByCreatedAtDesc(cleanPin,
+                            LocalDateTime.now().minusHours(FINISHED_PIN_LOOKUP_HOURS))
+                    .map(this::fromRecord);
+        } catch (DataAccessException ex) {
+            log.warn("Base indisponible pour la recherche d'un Live terminé par PIN.");
             return Optional.empty();
         }
     }

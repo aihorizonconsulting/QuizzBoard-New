@@ -10,6 +10,7 @@ import com.iahorizonplus.quizzboardbackend.entity.LiveSessionRecord;
 import com.iahorizonplus.quizzboardbackend.entity.User;
 import com.iahorizonplus.quizzboardbackend.entity.UserRole;
 import com.iahorizonplus.quizzboardbackend.exception.BadRequestException;
+import com.iahorizonplus.quizzboardbackend.exception.ResourceNotFoundException;
 import com.iahorizonplus.quizzboardbackend.external.SmtpEmailService;
 import com.iahorizonplus.quizzboardbackend.repository.LiveSessionRecordRepository;
 import com.iahorizonplus.quizzboardbackend.security.UserPrincipal;
@@ -199,6 +200,48 @@ class LiveSessionServiceTest {
         List<LiveSessionResponse> mine = restarted.listHostSessions(principal);
         assertThat(mine).extracting(LiveSessionResponse::id).containsExactly(hostedId);
         assertThatThrownBy(() -> restarted.listHostSessions(null)).isInstanceOf(RuntimeException.class);
+    }
+
+    @Test
+    @DisplayName("PIN : la session est retrouvée avec ou sans espaces ; un PIN inconnu est refusé avec un message clair")
+    void getSessionByPin_FindsSessionWithOrWithoutSpaces() {
+        String pin = liveService.getSession(sessionId).pin();
+
+        assertThat(liveService.getSessionByPin(pin.replace(" ", "")).id()).isEqualTo(sessionId);
+        assertThat(liveService.getSessionByPin(" " + pin + " ").status()).isEqualTo("LOBBY");
+        assertThatThrownBy(() -> liveService.getSessionByPin("000 000"))
+                .isInstanceOf(ResourceNotFoundException.class)
+                .hasMessageContaining("Aucun Live");
+    }
+
+    @Test
+    @DisplayName("PIN : un Live terminé est signalé comme terminé (même après expiration Redis) et ne peut plus être rejoint")
+    void getSessionByPin_FinishedLiveIsReportedAsFinished() {
+        String pin = liveService.getSession(sessionId).pin();
+        liveService.finishSession(sessionId);
+
+        assertThat(liveService.getSessionByPin(pin).status()).isEqualTo("FINISHED");
+        assertThatThrownBy(() -> liveService.joinSession(sessionId, new JoinLiveSessionRequest("Retard", "retard@example.com", null)))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessageContaining("terminée");
+
+        // Redis expiré + backend redémarré : la session terminée est relue en base
+        redisStore.clear();
+        when(recordRepository.findFirstByPinCodeAndCreatedAtAfterOrderByCreatedAtDesc(eq(pin.replace(" ", "")), any()))
+                .thenAnswer(inv -> Optional.ofNullable(dbStore.get(sessionId)));
+        assertThat(newService().getSessionByPin(pin).status()).isEqualTo("FINISHED");
+    }
+
+    @Test
+    @DisplayName("Rejoindre : un joueur est reconnu par son email ; deux élèves du même prénom restent distincts")
+    void joinSession_IdentifiesPlayersByEmail() {
+        liveService.joinSession(sessionId, new JoinLiveSessionRequest("Awa", "AWA@example.com", null));
+        LiveSessionResponse session = liveService.joinSession(sessionId, new JoinLiveSessionRequest("Awa", "awa.ndiaye@example.com", null));
+
+        assertThat(session.players()).hasSize(4);
+        assertThat(session.players()).filteredOn(p -> p.nickname().equals("Awa"))
+                .extracting(LivePlayerResponse::email)
+                .containsExactlyInAnyOrder("awa@example.com", "awa.ndiaye@example.com");
     }
 
     @Test
