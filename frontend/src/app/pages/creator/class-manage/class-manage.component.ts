@@ -14,6 +14,7 @@ import { Course } from '../../../core/models/course.model';
 import { IconComponent } from '../../../shared/components/icon/icon.component';
 import { QuizModalPlayerComponent } from '../../../shared/components/quiz-modal-player/quiz-modal-player.component';
 import { PaginationComponent } from '../../../shared/components/pagination/pagination.component';
+import { ClassProgramComponent } from '../../../shared/components/class-program/class-program.component';
 import { ConfirmDialogService } from '../../../core/services/confirm-dialog.service';
 import { InvitationService } from '../../../core/services/invitation.service';
 import { extractFieldErrors } from '../../../core/utils/form-error.util';
@@ -21,7 +22,7 @@ import { extractFieldErrors } from '../../../core/utils/form-error.util';
 @Component({
   selector: 'app-class-manage',
   standalone: true,
-  imports: [CommonModule, FormsModule, RouterLink, IconComponent, QuizModalPlayerComponent, PaginationComponent],
+  imports: [CommonModule, FormsModule, RouterLink, IconComponent, QuizModalPlayerComponent, PaginationComponent, ClassProgramComponent],
   template: `
     <div class="class-page">
       <!-- =========================================================================
@@ -396,6 +397,9 @@ import { extractFieldErrors } from '../../../core/utils/form-error.util';
               </div>
             </div>
           </div>
+
+          <!-- PROGRAMME DE LA CLASSE : UE, MATIÈRES ET ENSEIGNANTS AFFECTÉS -->
+          <app-class-program class="class-program-block" [classId]="selectedClass.id" [readOnly]="getClassPermissions(selectedClass).isReadOnly"></app-class-program>
 
           <!-- SECTION 1: STUDENTS LIST -->
           <div class="section-card card">

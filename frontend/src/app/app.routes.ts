@@ -135,6 +135,23 @@ export const routes: Routes = [
         loadComponent: () => import('./pages/creator/promotions/promotions.component').then(m => m.PromotionsComponent)
       },
       {
+        // Arborescence Promotion → Classes → UE → Matières
+        path: 'programme',
+        canActivate: [creatorGuard],
+        loadComponent: () => import('./pages/creator/programme/programme.component').then(m => m.ProgrammeComponent)
+      },
+      {
+        // Matières confiées à l'enseignant connecté par des propriétaires de classe
+        path: 'mes-matieres',
+        canActivate: [creatorGuard],
+        loadComponent: () => import('./pages/creator/my-subjects/my-subjects.component').then(m => m.MySubjectsComponent)
+      },
+      {
+        path: 'matieres/:id',
+        canActivate: [creatorGuard],
+        loadComponent: () => import('./pages/creator/subject-detail/subject-detail.component').then(m => m.SubjectDetailComponent)
+      },
+      {
         path: 'quizzes/create',
         canActivate: [creatorGuard],
         loadComponent: () => import('./pages/creator/quiz-create/quiz-create.component').then(m => m.QuizCreateComponent)

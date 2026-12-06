@@ -202,6 +202,9 @@ import { ConfirmModalComponent } from '../../shared/components/confirm-modal/con
                               @case ('CERTIFICATE') {
                                 <app-icon name="check-circle" [size]="14"></app-icon>
                               }
+                              @case ('CLASS') {
+                                <app-icon name="school" [size]="14"></app-icon>
+                              }
                             }
                           </div>
 
@@ -835,7 +838,8 @@ import { ConfirmModalComponent } from '../../shared/components/confirm-modal/con
             background: var(--color-orange-light);
             color: var(--color-orange);
           }
-          &.type-community {
+          &.type-community,
+          &.type-class {
             background: var(--color-navy-light);
             color: var(--color-navy);
           }

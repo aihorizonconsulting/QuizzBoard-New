@@ -1,4 +1,4 @@
-export type NotificationType = 'LIVE' | 'QUIZ_RESULT' | 'COMMUNITY' | 'SYSTEM' | 'CERTIFICATE' | 'PAYMENT' | 'MODERATION';
+export type NotificationType = 'LIVE' | 'QUIZ_RESULT' | 'COMMUNITY' | 'SYSTEM' | 'CERTIFICATE' | 'PAYMENT' | 'MODERATION' | 'CLASS';
 
 export interface AppNotification {
   id: string;

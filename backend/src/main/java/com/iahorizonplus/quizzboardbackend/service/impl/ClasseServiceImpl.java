@@ -23,6 +23,7 @@ public class ClasseServiceImpl implements ClasseService {
     private final UserRepository userRepository;
     private final PromotionRepository promotionRepository;
     private final QuizRepository quizRepository;
+    private final PedagogyService pedagogyService;
 
     @Override
     @Transactional(readOnly = true)
@@ -176,10 +177,12 @@ public class ClasseServiceImpl implements ClasseService {
     @Transactional
     public void deleteClasse(String classId, String actorEmail) {
         Classe classe = getClasseById(classId);
-        assertCanManage(classe, actorEmail);
+        User actor = assertCanManage(classe, actorEmail);
         for (Quiz quiz : quizRepository.findByAssignedClassId(classId)) {
             quiz.getAssignedClassIds().remove(classId);
         }
+        // UE et matières de la classe (les enseignants affectés sont prévenus)
+        pedagogyService.deleteProgramOfClass(classe, actor);
         classeRepository.delete(classe);
     }
 
@@ -214,6 +217,7 @@ public class ClasseServiceImpl implements ClasseService {
         User user = requireUser(userEmail);
         boolean allowed = user.getRole() == UserRole.ADMIN
                 || user.getId().equals(classe.getCreatorId())
+                || pedagogyService.isTeacherOfClass(classId, user)
                 || studentRepository.existsByClasseIdAndEmailIgnoreCase(classId, user.getEmail());
         if (!allowed) {
             throw new SecurityException("Vous n'êtes pas inscrit dans cette classe.");

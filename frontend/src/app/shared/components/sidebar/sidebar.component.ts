@@ -63,6 +63,16 @@ import { IconComponent } from '../icon/icon.component';
             <span class="nav-label">Promotions</span>
           </a>
 
+          <a routerLink="/app/programme" routerLinkActive="active" class="nav-item">
+            <app-icon name="layers" [size]="17" class="nav-icon"></app-icon>
+            <span class="nav-label">Programme (UE)</span>
+          </a>
+
+          <a routerLink="/app/mes-matieres" routerLinkActive="active" class="nav-item">
+            <app-icon name="book-open" [size]="17" class="nav-icon"></app-icon>
+            <span class="nav-label">Mes matières</span>
+          </a>
+
           <a routerLink="/app/quizzes/create" routerLinkActive="active" class="nav-item nav-item-highlight">
             <app-icon name="sparkles" [size]="17" color="var(--color-primary)" class="nav-icon"></app-icon>
             <span class="nav-label">Générateur IA</span>

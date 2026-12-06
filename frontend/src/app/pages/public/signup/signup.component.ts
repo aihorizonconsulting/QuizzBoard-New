@@ -1,6 +1,6 @@
 import { Component, inject, ChangeDetectorRef } from '@angular/core';
 import { CommonModule } from '@angular/common';
-import { Router, RouterLink } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { FormsModule } from '@angular/forms';
 import { AuthService } from '../../../core/services/auth.service';
 import { SubscriptionService } from '../../../core/services/subscription.service';
@@ -607,7 +607,8 @@ export class SignupComponent {
   selectedPlan: 'FREE' | 'STARTER' = 'FREE';
   prenom = '';
   nom = '';
-  email = '';
+  // Lien d'invitation (ex. enseignant affecté à une matière) : l'email invité est prérempli
+  email = (inject(ActivatedRoute).snapshot.queryParamMap.get('email') || '').trim().toLowerCase();
   password = '';
   confirmPassword = '';
   showPassword = false;

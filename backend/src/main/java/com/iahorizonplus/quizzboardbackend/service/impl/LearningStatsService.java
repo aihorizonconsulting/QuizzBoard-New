@@ -153,9 +153,34 @@ public class LearningStatsService {
     @Transactional(readOnly = true)
     public void fillStudentResults(List<Classe> classes) {
         Set<String> quizIds = classes.stream().flatMap(c -> c.getAssignedQuizIds().stream()).collect(Collectors.toSet());
+        Map<String, List<Participation>> byEmail = completedByEmail(quizIds);
+        for (Classe classe : classes) {
+            Set<String> classQuizIds = new HashSet<>(classe.getAssignedQuizIds());
+            for (Student student : classe.getStudents()) {
+                setResults(student, participationsOf(student, byEmail, classQuizIds));
+            }
+        }
+    }
+
+    /** Résultats des élèves limités à un ensemble de quiz (ex. les quiz d'une matière). */
+    @Transactional(readOnly = true)
+    public void fillStudentResults(Collection<Student> students, Collection<String> quizIds) {
+        Set<String> ids = new HashSet<>(quizIds);
+        Map<String, List<Participation>> byEmail = completedByEmail(ids);
+        for (Student student : students) {
+            setResults(student, participationsOf(student, byEmail, ids));
+        }
+    }
+
+    private static List<Participation> participationsOf(Student student, Map<String, List<Participation>> byEmail, Set<String> quizIds) {
+        String email = student.getEmail() == null ? "" : student.getEmail().toLowerCase();
+        return byEmail.getOrDefault(email, List.of()).stream().filter(p -> quizIds.contains(p.getQuizId())).toList();
+    }
+
+    /** Participations terminées sur ces quiz, regroupées par email du joueur (compte ou email saisi). */
+    private Map<String, List<Participation>> completedByEmail(Set<String> quizIds) {
         if (quizIds.isEmpty()) {
-            classes.forEach(c -> c.getStudents().forEach(s -> setResults(s, List.of())));
-            return;
+            return Map.of();
         }
         List<Participation> done = participationRepository.findByQuizIdIn(new ArrayList<>(quizIds)).stream()
                 .filter(p -> COMPLETED.equalsIgnoreCase(p.getStatus()))
@@ -170,14 +195,7 @@ public class LearningStatsService {
                     : (p.getParticipantEmail() != null ? p.getParticipantEmail().trim().toLowerCase() : null);
             if (email != null) byEmail.computeIfAbsent(email, k -> new ArrayList<>()).add(p);
         }
-        for (Classe classe : classes) {
-            Set<String> classQuizIds = new HashSet<>(classe.getAssignedQuizIds());
-            for (Student student : classe.getStudents()) {
-                List<Participation> mine = byEmail.getOrDefault(student.getEmail() == null ? "" : student.getEmail().toLowerCase(), List.of())
-                        .stream().filter(p -> classQuizIds.contains(p.getQuizId())).toList();
-                setResults(student, mine);
-            }
-        }
+        return byEmail;
     }
 
     private void setResults(Student student, List<Participation> participations) {

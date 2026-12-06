@@ -644,6 +644,97 @@ public class SmtpEmailService {
         }
     }
 
+    /**
+     * Affectation (assigned = true) ou désaffectation d'un enseignant à une matière. Sans compte formateur,
+     * l'email l'invite à s'inscrire avec cette adresse : la matière apparaîtra alors dans « Mes matières ».
+     */
+    @Async
+    public void sendTeachingAssignmentEmail(
+            String toEmail,
+            String userName,
+            String ownerName,
+            String subjectTitle,
+            String className,
+            boolean assigned,
+            boolean hasAccount,
+            String actionUrl) {
+        if (toEmail == null || toEmail.isBlank()) return;
+
+        try {
+            MimeMessage message = mailSender.createMimeMessage();
+            MimeMessageHelper helper = new MimeMessageHelper(message, true, "UTF-8");
+
+            helper.setFrom(resolveFromEmail());
+            helper.setTo(toEmail);
+            helper.setSubject(assigned
+                    ? "Nouvelle matière à enseigner : " + subjectTitle + " (" + className + ")"
+                    : "Fin d'affectation : " + subjectTitle + " (" + className + ")");
+
+            String intro = assigned
+                    ? "<strong>%s</strong> vous a affecté la matière <strong>%s</strong> de la classe <strong>%s</strong> sur QuizzBoard."
+                            .formatted(escapeHtml(ownerName), escapeHtml(subjectTitle), escapeHtml(className))
+                    : "<strong>%s</strong> a mis fin à votre affectation à la matière <strong>%s</strong> de la classe <strong>%s</strong>. Vous n'y avez plus accès."
+                            .formatted(escapeHtml(ownerName), escapeHtml(subjectTitle), escapeHtml(className));
+            String details = !assigned ? ""
+                    : hasAccount
+                    ? "Vous pouvez dès maintenant accéder à la classe, rattacher vos cours et vos quiz à la matière, lancer des Live et suivre les résultats des élèves depuis l'espace « Mes matières »."
+                    : "Créez votre compte formateur avec cette adresse email : la matière apparaîtra aussitôt dans votre espace « Mes matières ».";
+            String button = !assigned ? "Voir mes matières" : hasAccount ? "Ouvrir la matière" : "Créer mon compte formateur";
+
+            String htmlContent = """
+                <!DOCTYPE html>
+                <html>
+                <body style="margin: 0; padding: 0; background-color: #F8FAFC; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;">
+                    <table width="100%%" border="0" cellspacing="0" cellpadding="0" style="padding: 40px 20px;">
+                        <tr>
+                            <td align="center">
+                                <table width="600" border="0" cellspacing="0" cellpadding="0" style="background: #FFFFFF; border-radius: 12px; border: 1px solid #E2E8F0; overflow: hidden;">
+                                    <tr>
+                                        <td style="background-color: #0F172A; padding: 32px 40px; text-align: center;">
+                                            <h1 style="color: #FFFFFF; margin: 0; font-size: 24px; font-weight: 800;">QUIZZBOARD</h1>
+                                            <p style="color: #94A3B8; margin: 6px 0 0 0; font-size: 13px;">Classe %s</p>
+                                        </td>
+                                    </tr>
+                                    <tr>
+                                        <td style="padding: 36px 40px;">
+                                            <h2 style="color: #0F172A; font-size: 20px; font-weight: 700; margin-top: 0;">Bonjour %s,</h2>
+                                            <p style="color: #475569; font-size: 15px; line-height: 1.6;">%s</p>
+                                            <p style="color: #475569; font-size: 15px; line-height: 1.6;">%s</p>
+                                            <table width="100%%" border="0" cellspacing="0" cellpadding="0" style="margin: 28px 0 12px 0;">
+                                                <tr>
+                                                    <td align="center">
+                                                        <a href="%s" style="background-color: #F97316; color: #FFFFFF; text-decoration: none; padding: 14px 32px; border-radius: 8px; font-weight: 700; font-size: 15px; display: inline-block;">
+                                                            %s
+                                                        </a>
+                                                    </td>
+                                                </tr>
+                                            </table>
+                                        </td>
+                                    </tr>
+                                    <tr>
+                                        <td style="background-color: #F8FAFC; border-top: 1px solid #E2E8F0; padding: 20px; text-align: center;">
+                                            <p style="color: #64748B; font-size: 12px; margin: 0;">
+                                                © 2026 QuizzBoard • Horizon Plus Consulting. Tous droits réservés.
+                                            </p>
+                                        </td>
+                                    </tr>
+                                </table>
+                            </td>
+                        </tr>
+                    </table>
+                </body>
+                </html>
+            """.formatted(escapeHtml(className), escapeHtml(userName != null && !userName.isBlank() ? userName : toEmail),
+                    intro, details, escapeHtml(actionUrl), button);
+
+            helper.setText(withAppUrl(htmlContent), true);
+            mailSender.send(message);
+            log.info("Email d'affectation de matière envoyé à {}", toEmail);
+        } catch (Exception e) {
+            log.warn("Erreur lors de l'envoi de l'email d'affectation de matière : {}", e.getMessage());
+        }
+    }
+
     private static String escapeHtml(String value) {
         if (value == null) return "";
         return value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;");
