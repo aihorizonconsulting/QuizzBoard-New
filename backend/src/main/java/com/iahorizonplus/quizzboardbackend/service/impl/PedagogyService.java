@@ -49,6 +49,9 @@ public class PedagogyService {
     static final int MAX_TEACHERS_PER_SUBJECT = 10;
     static final String DEFAULT_UNIT_TITLE = "UE par défaut";
     static final String DEFAULT_SUBJECT_TITLE = "Matière par défaut";
+    static final String DEFAULT_CLASS_NAME = "Classe par défaut";
+    /** Reprise unique : un quiz retiré ensuite de toutes ses classes ne doit pas y revenir au redémarrage. */
+    static final String DEFAULT_CLASS_MIGRATION = "2026-12-10-quiz-sans-classe-vers-classe-par-defaut";
     private static final Pattern EMAIL = Pattern.compile("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$");
 
     private final ClasseRepository classeRepository;
@@ -62,6 +65,7 @@ public class PedagogyService {
     private final LearningStatsService learningStatsService;
     private final NotificationService notificationService;
     private final SmtpEmailService emailService;
+    private final DataMigrationRepository migrationRepository;
 
     // ------------------------------------------------------------------ Programme d'une classe
 
@@ -488,6 +492,78 @@ public class PedagogyService {
             log.info("Classe {} : {} quiz rangé(s) dans « {} ».", classe.getId(), unlinked.size(), fallback.getTitle());
         }
         return placed;
+    }
+
+    /**
+     * Reprise unique (au premier démarrage qui la contient) : les quiz d'un formateur qui ne sont assignés à
+     * aucune classe rejoignent sa « Classe par défaut », créée pour l'occasion, dans « UE par défaut » →
+     * « Matière par défaut ». Retourne le nombre de quiz rangés (0 si la reprise a déjà été faite).
+     */
+    @Transactional
+    public int placeQuizzesWithoutClassOnce() {
+        if (migrationRepository.existsById(DEFAULT_CLASS_MIGRATION)) return 0;
+        int placed = placeQuizzesWithoutClass();
+        migrationRepository.save(new DataMigration(DEFAULT_CLASS_MIGRATION, java.time.LocalDateTime.now()));
+        return placed;
+    }
+
+    /** Range les quiz sans classe de chaque formateur dans une nouvelle « Classe par défaut » (voir ci-dessus). */
+    @Transactional
+    public int placeQuizzesWithoutClass() {
+        // Une classe peut référencer un quiz dont la liste de classes est désynchronisée : il a déjà une classe
+        Set<String> inClasses = classeRepository.findAll().stream()
+                .flatMap(c -> c.getAssignedQuizIds().stream())
+                .collect(Collectors.toSet());
+        Map<String, List<Quiz>> byCreator = new LinkedHashMap<>();
+        for (Quiz quiz : quizRepository.findWithoutClass()) {
+            if (isBlank(quiz.getCreatorId()) || inClasses.contains(quiz.getId())) continue;
+            byCreator.computeIfAbsent(quiz.getCreatorId(), k -> new ArrayList<>()).add(quiz);
+        }
+        int placed = 0;
+        for (Map.Entry<String, List<Quiz>> entry : byCreator.entrySet()) {
+            User creator = userRepository.findById(entry.getKey()).orElse(null);
+            if (creator == null || creator.getRole() != UserRole.CREATOR) continue;
+            Classe classe = createDefaultClass(creator);
+            Subject subject = defaultSubject(classe, new ArrayList<>());
+            for (Quiz quiz : entry.getValue()) {
+                classe.getAssignedQuizIds().add(quiz.getId());
+                quiz.getAssignedClassIds().add(classe.getId());
+                subject.getQuizIds().add(quiz.getId());
+            }
+            classeRepository.save(classe);
+            quizRepository.saveAll(entry.getValue());
+            subjectRepository.save(subject);
+            placed += entry.getValue().size();
+            log.info("Formateur {} : {} quiz sans classe rangé(s) dans « {} » ({}).", creator.getId(), entry.getValue().size(),
+                    DEFAULT_CLASS_NAME, classe.getCode());
+        }
+        return placed;
+    }
+
+    private Classe createDefaultClass(User creator) {
+        Classe classe = new Classe();
+        classe.setName(DEFAULT_CLASS_NAME);
+        classe.setCode(uniqueDefaultClassCode());
+        classe.setLevel("Tous niveaux");
+        classe.setDescription("Classe créée automatiquement pour ranger vos quiz qui n'étaient assignés à aucune classe. "
+                + "Vous pouvez la renommer, y inviter des élèves ou déplacer ses quiz.");
+        classe.setCreatorId(creator.getId());
+        classe.setCreatorName(creator.getName());
+        classe.setColor("#0F172A");
+        classe.setStudents(new ArrayList<>());
+        classe.setAssignedQuizIds(new ArrayList<>());
+        classe.setAssignedCourseIds(new ArrayList<>());
+        return classeRepository.save(classe);
+    }
+
+    private String uniqueDefaultClassCode() {
+        String alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+        Random random = new java.security.SecureRandom();
+        while (true) {
+            StringBuilder code = new StringBuilder("DEF-");
+            for (int i = 0; i < 6; i++) code.append(alphabet.charAt(random.nextInt(alphabet.length())));
+            if (!classeRepository.existsByCodeIgnoreCase(code.toString())) return code.toString();
+        }
     }
 
     /** Les quiz qui ne sont plus dans aucune matière de la classe ne sont plus proposés à la classe. */

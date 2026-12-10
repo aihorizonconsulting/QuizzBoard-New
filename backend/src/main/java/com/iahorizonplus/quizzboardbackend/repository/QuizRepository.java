@@ -14,6 +14,10 @@ import java.util.Optional;
 public interface QuizRepository extends JpaRepository<Quiz, String> {
     List<Quiz> findByCreatorIdOrderByCreatedAtDesc(String creatorId);
     long countByCreatorId(String creatorId);
+
+    /** Quiz assignés à aucune classe (vue du quiz). */
+    @Query("select q from Quiz q where q.assignedClassIds is empty")
+    List<Quiz> findWithoutClass();
     List<Quiz> findByVisibilityAndStatus(String visibility, QuizStatus status);
     Optional<Quiz> findByShareCode(String shareCode);
     Optional<Quiz> findByPin(String pin);

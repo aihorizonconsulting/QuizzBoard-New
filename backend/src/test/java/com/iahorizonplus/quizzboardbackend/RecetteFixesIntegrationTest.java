@@ -199,6 +199,44 @@ class RecetteFixesIntegrationTest {
         assertThat(subjectRepository.findByClassIdOrderByPositionAscCreatedAtAsc(classId)).hasSize(1);
     }
 
+    @Test
+    void quizzesWithoutClass_GoToTheCreatorsDefaultClass_OnlyOnce() throws Exception {
+        User owner = newUser(UserRole.CREATOR, "Ousmane");
+        String classId = createClass(owner);
+        String alone1 = createQuiz(owner, "Quiz sans classe 1");
+        String alone2 = createQuiz(owner, "Quiz sans classe 2");
+        String assigned = createQuiz(owner, "Quiz déjà dans une classe");
+        as(put("/classes/" + classId + "/quizzes/" + assigned), owner).andExpect(status().isOk());
+
+        assertThat(pedagogyService.placeQuizzesWithoutClass()).isGreaterThanOrEqualTo(2);
+
+        JsonNode classes = data(as(get("/classes"), owner).andExpect(status().isOk()));
+        JsonNode defaultClass = null;
+        int defaultClasses = 0;
+        for (JsonNode c : classes) {
+            if ("Classe par défaut".equals(c.at("/name").asText())) {
+                defaultClass = c;
+                defaultClasses++;
+            }
+        }
+        assertThat(defaultClasses).isEqualTo(1);
+        assertThat(defaultClass.at("/code").asText()).startsWith("DEF-");
+        List<String> defaultQuizIds = assignedQuizIds(defaultClass.at("/id").asText());
+        assertThat(defaultQuizIds).containsExactlyInAnyOrder(alone1, alone2);
+        assertThat(assignedQuizIds(classId)).containsExactly(assigned);
+
+        JsonNode program = program(defaultClass.at("/id").asText(), owner);
+        assertThat(program.at("/units/0/title").asText()).isEqualTo("UE par défaut");
+        assertThat(program.at("/units/0/subjects/0/title").asText()).isEqualTo("Matière par défaut");
+        assertThat(program.at("/units/0/subjects/0/quizIds").size()).isEqualTo(2);
+
+        // Reprise unique (déjà faite au démarrage) : un quiz retiré ensuite de toutes ses classes n'y revient pas
+        as(delete("/classes/" + classId + "/quizzes/" + assigned), owner).andExpect(status().isOk());
+        assertThat(pedagogyService.placeQuizzesWithoutClassOnce()).isZero();
+        JsonNode removed = data(as(get("/quizzes/" + assigned), owner).andExpect(status().isOk()));
+        assertThat(removed.at("/assignedClassIds").size()).isZero();
+    }
+
     // ------------------------------------------------------------------ Forfait payant selon le profil
 
     @Test
