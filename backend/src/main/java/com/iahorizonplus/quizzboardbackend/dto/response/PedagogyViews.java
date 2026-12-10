@@ -16,7 +16,8 @@ public final class PedagogyViews {
 
     public record SubjectItem(String id, String unitId, String classId, String title, Double coefficient,
                               Integer hours, Integer position, List<Teacher> teachers,
-                              int quizzesCount, int coursesCount, boolean mine) {}
+                              int quizzesCount, int coursesCount, boolean mine,
+                              List<String> quizIds, boolean defaultSubject) {}
 
     public record UnitItem(String id, String classId, String code, String title, Integer credits,
                            Double coefficient, Integer position, List<SubjectItem> subjects, int hours) {}

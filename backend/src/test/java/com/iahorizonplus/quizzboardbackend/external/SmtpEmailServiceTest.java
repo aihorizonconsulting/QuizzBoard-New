@@ -1,5 +1,8 @@
 package com.iahorizonplus.quizzboardbackend.external;
 
+import com.iahorizonplus.quizzboardbackend.entity.User;
+import com.iahorizonplus.quizzboardbackend.entity.UserRole;
+import com.iahorizonplus.quizzboardbackend.repository.UserRepository;
 import jakarta.mail.Multipart;
 import jakarta.mail.Session;
 import jakarta.mail.internet.MimeMessage;
@@ -27,6 +30,9 @@ class SmtpEmailServiceTest {
 
     @Mock
     private JavaMailSender mailSender;
+
+    @Mock
+    private UserRepository userRepository;
 
     @InjectMocks
     private SmtpEmailService emailService;
@@ -61,6 +67,17 @@ class SmtpEmailServiceTest {
         emailService.sendQuizCompletedEmail("awa@example.com", "Awa Diop", "SQL", 90.0, 18, 20, 1, 3, true, "CERT-1", null);
         String result = findHtml(message.getContent());
         assertThat(result).contains("href=\"https://quizzboard.com").doesNotContain("localhost", "dev.quizzboard");
+        // Adresse sans compte QuizzBoard : création du compte apprenant avec cet email (le tableau de bord lui est fermé)
+        assertThat(result).contains("href=\"https://quizzboard.com/inscription?role=LEARNER&email=awa%40example.com\"",
+                "Créer mon compte pour retrouver mes résultats");
+
+        message = new MimeMessage((Session) null);
+        when(mailSender.createMimeMessage()).thenReturn(message);
+        when(userRepository.findByEmailsIgnoreCase(any())).thenReturn(java.util.List.of(
+                User.builder().email("awa@example.com").role(UserRole.LEARNER).build()));
+        emailService.sendQuizCompletedEmail("Awa@Example.com", "Awa Diop", "SQL", 90.0, 18, 20, 1, 3, false, null, null);
+        assertThat(findHtml(message.getContent()))
+                .contains("href=\"https://quizzboard.com/app/learner/dashboard\"", "Accéder à mon espace QuizzBoard");
         message = new MimeMessage((Session) null);
         when(mailSender.createMimeMessage()).thenReturn(message);
         emailService.sendPaymentSuccessEmail("awa@example.com", "Awa Diop", "STARTER", 999.0, "PD-1");

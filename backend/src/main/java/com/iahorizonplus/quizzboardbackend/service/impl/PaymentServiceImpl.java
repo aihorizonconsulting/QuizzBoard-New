@@ -70,6 +70,16 @@ public class PaymentServiceImpl implements PaymentService {
         // Un montant envoyé par le navigateur est ignoré (sinon on pourrait payer 1 F pour un forfait).
         boolean learnerPlan = "LEARNER_PLUS".equalsIgnoreCase(request.planId()) || "LEARNER_MONTHLY".equalsIgnoreCase(request.planId());
         String planId = learnerPlan ? "LEARNER_PLUS" : "STARTER";
+        // Chaque profil a son forfait payant : un formateur payant Apprenant Plus resterait au forfait gratuit
+        // (et inversement pour un apprenant) tout en ayant payé.
+        if (user.getRole() == UserRole.CREATOR && learnerPlan) {
+            throw new BadRequestException("planId", "Le forfait Apprenant Plus est réservé aux comptes apprenants. "
+                    + "Votre compte formateur peut passer au forfait STARTER.");
+        }
+        if (user.getRole() == UserRole.LEARNER && !learnerPlan) {
+            throw new BadRequestException("planId", "Le forfait STARTER est réservé aux comptes formateurs. "
+                    + "Votre compte apprenant peut souscrire à Apprenant Plus.");
+        }
         Double amountFcfa = defaultAmountFcfa(planId);
         Double amountUsd = defaultAmountUsd(planId);
 

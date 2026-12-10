@@ -40,6 +40,7 @@ public class PlatformHealthService {
     private final StringRedisTemplate redisTemplate;
     private final SmtpEmailService smtpEmailService;
     private final PayDunyaConfig payDunyaConfig;
+    private final PayDunyaGatewayStatus payDunyaGatewayStatus;
 
     @Value("${app.payment.simulation-enabled:false}")
     private boolean paymentSimulation;
@@ -80,6 +81,11 @@ public class PlatformHealthService {
     private Map<String, Object> paymentStatus() {
         String name = "Paiement PayDunya";
         if (payDunyaConfig.isConfigured()) {
+            // Clés renseignées mais refusées par PayDunya lors d'un vrai paiement : les paiements échouent
+            var rejection = payDunyaGatewayStatus.lastRejectionSummary();
+            if (rejection.isPresent()) {
+                return service("paydunya", name, DOWN, rejection.get());
+            }
             boolean live = "live".equalsIgnoreCase(payDunyaConfig.getMode());
             return service("paydunya", name, live ? UP : WARNING, live ? "Configuré (mode réel)" : "Configuré en mode test (sandbox)");
         }

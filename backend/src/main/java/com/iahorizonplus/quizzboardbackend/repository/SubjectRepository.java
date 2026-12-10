@@ -20,6 +20,10 @@ public interface SubjectRepository extends JpaRepository<Subject, String> {
     @Query("select s from Subject s where :email member of s.teacherEmails order by s.createdAt asc")
     List<Subject> findByTeacherEmail(@Param("email") String email);
 
+    /** Matières (toutes classes) auxquelles ce quiz est rattaché. */
+    @Query("select s from Subject s where :quizId member of s.quizIds")
+    List<Subject> findByQuizId(@Param("quizId") String quizId);
+
     @Query("select count(s) > 0 from Subject s where s.classId = :classId and :email member of s.teacherEmails")
     boolean existsByClassIdAndTeacherEmail(@Param("classId") String classId, @Param("email") String email);
 }

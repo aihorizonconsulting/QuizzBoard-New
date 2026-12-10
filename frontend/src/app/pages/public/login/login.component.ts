@@ -1,6 +1,6 @@
 import { Component, inject, ChangeDetectorRef } from '@angular/core';
 import { CommonModule } from '@angular/common';
-import { Router, RouterLink } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { FormsModule } from '@angular/forms';
 import { AuthService } from '../../../core/services/auth.service';
 import { IconComponent } from '../../../shared/components/icon/icon.component';
@@ -561,6 +561,18 @@ export class LoginComponent {
   private router = inject(Router);
   private cdr = inject(ChangeDetectorRef);
 
+  /**
+   * Page demandée avant la connexion (lien d'un email, page protégée) : on y revient après la connexion.
+   * Seuls les chemins internes sont acceptés ; une page d'un autre profil renvoie à l'espace du compte.
+   */
+  private readonly returnUrl = LoginComponent.safeReturnUrl(inject(ActivatedRoute).snapshot.queryParamMap.get('returnUrl'));
+
+  static safeReturnUrl(value: string | null): string | null {
+    if (!value || !value.startsWith('/') || value.startsWith('//') || value.includes('\\')) return null;
+    if (/^\/(connexion|inscription)(\/|\?|$)/.test(value)) return null;
+    return value;
+  }
+
   email = '';
   password = '';
   showPassword = false;
@@ -668,7 +680,9 @@ export class LoginComponent {
   }
 
   private navigateByRole(role?: string) {
-    if (role === 'ADMIN') {
+    if (this.returnUrl) {
+      this.router.navigateByUrl(this.returnUrl);
+    } else if (role === 'ADMIN') {
       this.router.navigate(['/admin/dashboard']);
     } else if (role === 'LEARNER') {
       this.router.navigate(['/app/learner/dashboard']);

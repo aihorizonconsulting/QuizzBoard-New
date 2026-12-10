@@ -188,13 +188,14 @@ public class ClasseController {
 
     @PutMapping("/{id}/quizzes/{quizId}")
     @PreAuthorize("hasRole('CREATOR') or hasRole('ADMIN')")
-    @Operation(summary = "Assigner un quiz à une classe")
+    @Operation(summary = "Assigner un quiz à une classe, rangé dans une matière (subjectId) ou dans la matière par défaut")
     public ResponseEntity<ApiResponse<Classe>> assignQuiz(
             @PathVariable String id,
             @PathVariable String quizId,
+            @RequestParam(required = false) String subjectId,
             @AuthenticationPrincipal UserPrincipal currentUser,
             HttpServletRequest request) {
-        Classe classe = withResults(classeService.assignQuizToClass(id, quizId, email(currentUser)));
+        Classe classe = withResults(classeService.assignQuizToClass(id, quizId, subjectId, email(currentUser)));
         return ResponseEntity.ok(
                 ApiResponse.ok(classe, "Quiz assigné à la classe avec succès.", getClasseLinks(id), request.getRequestURI())
         );

@@ -149,11 +149,13 @@ public class ClasseServiceImpl implements ClasseService {
 
     @Override
     @Transactional
-    public Classe assignQuizToClass(String classId, String quizId, String actorEmail) {
+    public Classe assignQuizToClass(String classId, String quizId, String subjectId, String actorEmail) {
         Classe classe = getClasseById(classId);
         assertCanManage(classe, actorEmail);
         Quiz quiz = quizRepository.findById(quizId)
                 .orElseThrow(() -> new ResourceNotFoundException("Quiz introuvable : " + quizId));
+        // Un quiz assigné à une classe est toujours rangé dans une matière d'une UE de cette classe
+        pedagogyService.placeQuizInProgram(classe, quizId, subjectId);
         if (!classe.getAssignedQuizIds().contains(quizId)) {
             classe.getAssignedQuizIds().add(quizId);
         }
@@ -170,6 +172,7 @@ public class ClasseServiceImpl implements ClasseService {
         assertCanManage(classe, actorEmail);
         classe.getAssignedQuizIds().remove(quizId);
         quizRepository.findById(quizId).ifPresent(quiz -> quiz.getAssignedClassIds().remove(classId));
+        pedagogyService.removeQuizFromClassProgram(classId, quizId);
         return classeRepository.save(classe);
     }
 

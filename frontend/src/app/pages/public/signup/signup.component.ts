@@ -603,12 +603,14 @@ export class SignupComponent {
   private router = inject(Router);
   private cdr = inject(ChangeDetectorRef);
 
-  selectedRole: UserRole = 'CREATOR';
+  // Liens d'invitation : enseignant affecté à une matière (?email=), joueur d'un quiz reçu par email (?email=&role=LEARNER)
+  private readonly query = inject(ActivatedRoute).snapshot.queryParamMap;
+
+  selectedRole: UserRole = this.query.get('role') === 'LEARNER' ? 'LEARNER' : 'CREATOR';
   selectedPlan: 'FREE' | 'STARTER' = 'FREE';
   prenom = '';
   nom = '';
-  // Lien d'invitation (ex. enseignant affecté à une matière) : l'email invité est prérempli
-  email = (inject(ActivatedRoute).snapshot.queryParamMap.get('email') || '').trim().toLowerCase();
+  email = (this.query.get('email') || '').trim().toLowerCase();
   password = '';
   confirmPassword = '';
   showPassword = false;

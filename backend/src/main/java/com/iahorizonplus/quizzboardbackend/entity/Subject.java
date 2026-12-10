@@ -42,6 +42,12 @@ public class Subject {
     private Integer hours;      // volume horaire
     private Integer position;   // ordre d'affichage dans l'UE
 
+    /**
+     * Matière par défaut de la classe (dans l'« UE par défaut ») : elle reçoit les quiz assignés à la classe
+     * sans choix de matière, dont les quiz assignés avant la gestion pédagogique. Renommable comme les autres.
+     */
+    private Boolean defaultSubject;
+
     /** Emails (en minuscules) des enseignants affectés. */
     @ElementCollection(fetch = FetchType.EAGER)
     @CollectionTable(name = "subject_teachers", joinColumns = @JoinColumn(name = "subject_id"))

@@ -1,4 +1,4 @@
-import { Component, OnDestroy, effect, inject, input, signal, untracked } from '@angular/core';
+import { Component, OnDestroy, effect, inject, input, output, signal, untracked } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { Router } from '@angular/router';
@@ -118,6 +118,9 @@ interface SubjectDraft { id: string | null; unitId: string; title: string; coeff
                     <div class="subject-title">
                       <span>{{ s.title }}</span>
                       @if (s.mine) { <span class="badge badge-primary mini">Ma matière</span> }
+                      @if (s.defaultSubject) {
+                        <span class="badge mini badge-default" title="Reçoit les quiz assignés à la classe sans autre matière choisie. Vous pouvez la renommer.">Par défaut</span>
+                      }
                     </div>
                     <div class="subject-meta">
                       coef. {{ s.coefficient ?? 1 }} · {{ s.hours ?? 0 }} h · {{ s.quizzesCount }} quiz · {{ s.coursesCount }} cours
@@ -331,6 +334,7 @@ interface SubjectDraft { id: string | null; unitId: string; title: string; coeff
     .subject-main { min-width: 0; flex: 1 1 260px; display: flex; flex-direction: column; gap: 4px; }
     .subject-title { display: flex; align-items: center; gap: 8px; font-weight: 700; color: var(--color-navy); font-size: 14px; flex-wrap: wrap; }
     .subject-meta { font-size: 12px; color: var(--color-text-secondary); }
+    .badge-default { background: #F1F5F9; color: #475569; border: 1px solid #E2E8F0; }
     .teachers { display: flex; flex-wrap: wrap; gap: 6px; }
     .teacher-chip { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; padding: 3px 9px; border-radius: var(--radius-full);
       background: var(--color-navy-light); color: var(--color-navy); }
@@ -370,6 +374,13 @@ export class ClassProgramComponent implements OnDestroy {
   classId = input.required<string>();
   /** Promotion archivée : programme consultable seulement. */
   readOnly = input(false);
+  /** Incrémenté par la page parente quand elle change les quiz de la classe : le programme est rechargé. */
+  refreshKey = input(0);
+  /**
+   * Programme affiché, à chaque chargement et après chaque modification (une suppression peut retirer des quiz
+   * de la classe) : la page parente s'en sert pour les matières des quiz et pour se mettre à jour.
+   */
+  programChange = output<ClassProgram>();
 
   private pedagogy = inject(PedagogyService);
   private confirm = inject(ConfirmDialogService);
@@ -393,6 +404,7 @@ export class ClassProgramComponent implements OnDestroy {
   constructor() {
     effect(() => {
       const id = this.classId();
+      this.refreshKey();
       untracked(() => this.load(id));
     });
   }
@@ -409,7 +421,9 @@ export class ClassProgramComponent implements OnDestroy {
     this.loading.set(true);
     this.loadError.set('');
     try {
-      this.program.set(await this.pedagogy.program(id));
+      const program = await this.pedagogy.program(id);
+      this.program.set(program);
+      this.programChange.emit(program);
     } catch (err) {
       this.loadError.set(apiErrorMessage(err, 'Impossible de charger le programme de la classe.'));
     } finally {
@@ -443,7 +457,8 @@ export class ClassProgramComponent implements OnDestroy {
     const confirmed = await this.confirm.confirm({
       title: "Supprimer l'UE",
       message: unit.subjects.length
-        ? `L'UE « ${unit.title} » et ses ${unit.subjects.length} matière(s) seront supprimées ; les enseignants affectés perdront l'accès. Les quiz et cours restent dans la classe.`
+        ? `L'UE « ${unit.title} » et ses ${unit.subjects.length} matière(s) seront supprimées ; les enseignants affectés perdront l'accès.`
+          + quizWarning(unit.subjects.reduce((n, s) => n + s.quizzesCount, 0))
         : `Supprimer l'UE « ${unit.title} » ?`,
       confirmText: 'Supprimer',
       cancelText: 'Annuler',
@@ -485,9 +500,9 @@ export class ClassProgramComponent implements OnDestroy {
   async deleteSubject(subject: ProgramSubject): Promise<void> {
     const confirmed = await this.confirm.confirm({
       title: 'Supprimer la matière',
-      message: subject.teachers.length
-        ? `La matière « ${subject.title} » sera supprimée et ses ${subject.teachers.length} enseignant(s) perdront l'accès. Les quiz et cours restent dans la classe.`
-        : `Supprimer la matière « ${subject.title} » ?`,
+      message: (subject.teachers.length
+        ? `La matière « ${subject.title} » sera supprimée et ses ${subject.teachers.length} enseignant(s) perdront l'accès.`
+        : `Supprimer la matière « ${subject.title} » ?`) + quizWarning(subject.quizzesCount),
       confirmText: 'Supprimer',
       cancelText: 'Annuler',
       variant: 'danger',
@@ -589,7 +604,9 @@ export class ClassProgramComponent implements OnDestroy {
     this.busy.set(true);
     this.formError.set('');
     try {
-      this.program.set(await action());
+      const program = await action();
+      this.program.set(program);
+      this.programChange.emit(program);
       if (success) this.toast.success(success);
       return true;
     } catch (err) {
@@ -604,6 +621,13 @@ export class ClassProgramComponent implements OnDestroy {
       this.busy.set(false);
     }
   }
+}
+
+/** Un quiz de la classe est toujours dans une matière : supprimer sa seule matière le retire de la classe. */
+function quizWarning(quizzes: number): string {
+  return quizzes
+    ? ` Les ${quizzes} quiz rattaché(s) ne seront plus proposés à la classe, sauf ceux présents dans une autre matière. Les cours restent dans la classe.`
+    : ' Les cours restent dans la classe.';
 }
 
 function numberOrNull(value: number | string | null | undefined): number | null {

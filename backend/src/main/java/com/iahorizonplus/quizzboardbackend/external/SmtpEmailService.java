@@ -1,5 +1,7 @@
 package com.iahorizonplus.quizzboardbackend.external;
 
+import com.iahorizonplus.quizzboardbackend.entity.User;
+import com.iahorizonplus.quizzboardbackend.repository.UserRepository;
 import jakarta.mail.MessagingException;
 import jakarta.mail.internet.MimeMessage;
 import lombok.RequiredArgsConstructor;
@@ -10,7 +12,12 @@ import org.springframework.mail.javamail.MimeMessageHelper;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Optional;
 import java.util.Map;
 
 @Service
@@ -19,6 +26,7 @@ import java.util.Map;
 public class SmtpEmailService {
 
     private final JavaMailSender mailSender;
+    private final UserRepository userRepository;
 
     @Value("${spring.mail.host:smtp.gmail.com}")
     private String smtpHost;
@@ -49,6 +57,34 @@ public class SmtpEmailService {
     private String withAppUrl(String html) {
         String base = appBaseUrl.endsWith("/") ? appBaseUrl.substring(0, appBaseUrl.length() - 1) : appBaseUrl;
         return html.replace("http://localhost:4200", base);
+    }
+
+    /**
+     * Bouton de l'email de résultats : l'espace du profil du compte (une page protégée renvoie à la connexion
+     * puis revient ici), ou la création d'un compte apprenant avec cet email quand il n'existe pas encore
+     * (joueur d'un Live sans compte : le tableau de bord lui était inaccessible).
+     */
+    public String[] resultsLink(String toEmail) {
+        String base = appBaseUrl.endsWith("/") ? appBaseUrl.substring(0, appBaseUrl.length() - 1) : appBaseUrl;
+        String email = toEmail.trim().toLowerCase(Locale.ROOT);
+        Optional<User> account;
+        try {
+            account = userRepository.findByEmailsIgnoreCase(List.of(email)).stream().findFirst();
+        } catch (Exception e) {
+            // Le résultat doit partir même si le compte ne peut pas être vérifié : la connexion mène à l'espace du profil
+            log.warn("Compte de {} non vérifié pour le lien de l'email de résultats : {}", email, e.getMessage());
+            return new String[]{base + "/connexion", "Accéder à mon espace QuizzBoard"};
+        }
+        if (account.isEmpty()) {
+            return new String[]{base + "/inscription?role=LEARNER&email=" + URLEncoder.encode(email, StandardCharsets.UTF_8),
+                    "Créer mon compte pour retrouver mes résultats"};
+        }
+        String space = switch (account.get().getRole()) {
+            case LEARNER -> "/app/learner/dashboard";
+            case ADMIN -> "/admin/dashboard";
+            default -> "/app/dashboard";
+        };
+        return new String[]{base + space, "Accéder à mon espace QuizzBoard"};
     }
 
     private String resolveFromEmail() {
@@ -239,6 +275,7 @@ public class SmtpEmailService {
                     : String.format("Vos Résultats au Quiz : %s 🎯 (Rang #%d/%d)", quizTitle, rank, totalPlayers);
             helper.setSubject(subjectText);
 
+            String[] resultsLink = resultsLink(toEmail);
             boolean passed = percentage >= 70.0;
             String badgeColor = passed ? "#16A34A" : "#EA580C";
             String badgeBg = passed ? "#DCFCE7" : "#FFEDD5";
@@ -320,8 +357,8 @@ public class SmtpEmailService {
                                             <table width="100%%" border="0" cellspacing="0" cellpadding="0" style="margin-top: 28px;">
                                                 <tr>
                                                     <td align="center">
-                                                        <a href="%s/app/dashboard" style="background-color: #F97316; color: #FFFFFF; text-decoration: none; padding: 12px 28px; border-radius: 8px; font-weight: 700; font-size: 14px; display: inline-block;">
-                                                            Accéder à mon espace QuizzBoard
+                                                        <a href="%s" style="background-color: #F97316; color: #FFFFFF; text-decoration: none; padding: 12px 28px; border-radius: 8px; font-weight: 700; font-size: 14px; display: inline-block;">
+                                                            %s
                                                         </a>
                                                     </td>
                                                 </tr>
@@ -348,7 +385,7 @@ public class SmtpEmailService {
                     quizTitle, participantName,
                     percentage, score, maxScore,
                     rank, totalPlayers,
-                    appBaseUrl
+                    resultsLink[0], resultsLink[1]
             );
 
             helper.setText(withAppUrl(htmlContent), true);

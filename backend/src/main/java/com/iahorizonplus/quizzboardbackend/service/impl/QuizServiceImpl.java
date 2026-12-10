@@ -27,6 +27,7 @@ public class QuizServiceImpl implements QuizService {
     private final UserRepository userRepository;
     private final ClasseRepository classeRepository;
     private final PlatformSettingsRepository settingsRepository;
+    private final PedagogyService pedagogyService;
 
     @Override
     @Transactional(readOnly = true)
@@ -139,6 +140,7 @@ public class QuizServiceImpl implements QuizService {
         for (Classe classe : classeRepository.findByAssignedQuizId(id)) {
             classe.getAssignedQuizIds().remove(id);
         }
+        pedagogyService.removeQuizEverywhere(id);
         quizRepository.delete(existing);
     }
 
@@ -262,7 +264,10 @@ public class QuizServiceImpl implements QuizService {
         question.getChoices().addAll(result);
     }
 
-    /** Garde synchronisées les deux vues de l'assignation : quiz.assignedClassIds et classe.assignedQuizIds. */
+    /**
+     * Garde synchronisées les deux vues de l'assignation : quiz.assignedClassIds et classe.assignedQuizIds.
+     * Un quiz assigné à une classe est rangé dans une de ses matières (matière par défaut sans autre choix).
+     */
     private void syncClassAssignments(Quiz quiz, List<String> requestedClassIds) {
         Set<String> wanted = new LinkedHashSet<>();
         for (String classId : requestedClassIds) {
@@ -273,11 +278,13 @@ public class QuizServiceImpl implements QuizService {
             if (!classe.getAssignedQuizIds().contains(quiz.getId())) {
                 classe.getAssignedQuizIds().add(quiz.getId());
             }
+            pedagogyService.placeQuizInProgram(classe, quiz.getId(), null);
             kept.add(classe.getId());
         }
         for (Classe classe : classeRepository.findByAssignedQuizId(quiz.getId())) {
             if (!kept.contains(classe.getId())) {
                 classe.getAssignedQuizIds().remove(quiz.getId());
+                pedagogyService.removeQuizFromClassProgram(classe.getId(), quiz.getId());
             }
         }
         quiz.getAssignedClassIds().clear();

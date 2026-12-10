@@ -15,7 +15,8 @@ public interface ClasseService {
     Student addStudentToClasse(String classId, Student student, String actorEmail);
     void removeStudentFromClasse(String classId, String studentId, String actorEmail);
     List<Student> getStudentsInClasse(String classId);
-    Classe assignQuizToClass(String classId, String quizId, String actorEmail);
+    /** subjectId : matière de la classe où ranger le quiz (null : sa matière actuelle ou la matière par défaut). */
+    Classe assignQuizToClass(String classId, String quizId, String subjectId, String actorEmail);
     Classe unassignQuizFromClass(String classId, String quizId, String actorEmail);
     void deleteClasse(String classId, String actorEmail);
     /** Inscription de l'utilisateur connecté dans la classe portant ce code. */

@@ -1,4 +1,4 @@
-import { Component, inject } from '@angular/core';
+import { Component, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
@@ -15,6 +15,7 @@ import { IconComponent } from '../../../shared/components/icon/icon.component';
 import { QuizModalPlayerComponent } from '../../../shared/components/quiz-modal-player/quiz-modal-player.component';
 import { PaginationComponent } from '../../../shared/components/pagination/pagination.component';
 import { ClassProgramComponent } from '../../../shared/components/class-program/class-program.component';
+import { ClassProgram } from '../../../core/models/pedagogy.model';
 import { ConfirmDialogService } from '../../../core/services/confirm-dialog.service';
 import { InvitationService } from '../../../core/services/invitation.service';
 import { extractFieldErrors } from '../../../core/utils/form-error.util';
@@ -399,7 +400,8 @@ import { extractFieldErrors } from '../../../core/utils/form-error.util';
           </div>
 
           <!-- PROGRAMME DE LA CLASSE : UE, MATIÈRES ET ENSEIGNANTS AFFECTÉS -->
-          <app-class-program class="class-program-block" [classId]="selectedClass.id" [readOnly]="getClassPermissions(selectedClass).isReadOnly"></app-class-program>
+          <app-class-program class="class-program-block" [classId]="selectedClass.id" [readOnly]="getClassPermissions(selectedClass).isReadOnly"
+            [refreshKey]="programRefresh()" (programChange)="onProgramChange($event)"></app-class-program>
 
           <!-- SECTION 1: STUDENTS LIST -->
           <div class="section-card card">
@@ -505,11 +507,11 @@ import { extractFieldErrors } from '../../../core/utils/form-error.util';
             <div class="section-head">
               <div>
                 <h3 class="h2" style="font-size: 16px;">Quiz Assignés à cette Classe ({{ selectedClass.assignedQuizIds.length }})</h3>
-                <p class="body-small">Quiz mis à disposition des élèves de cette classe pour entraînement ou évaluation.</p>
+                <p class="body-small">Quiz mis à disposition des élèves de cette classe, chacun rattaché à une matière d'une UE du programme.</p>
               </div>
 
               @if (getClassPermissions(selectedClass).canMutate) {
-                <button class="btn btn-primary btn-sm" (click)="showAssignQuizModal = true">
+                <button class="btn btn-primary btn-sm" (click)="openAssignQuiz()">
                   <app-icon name="plus" [size]="14" color="var(--color-navy)"></app-icon>
                   <span>Assigner un Quiz</span>
                 </button>
@@ -521,7 +523,7 @@ import { extractFieldErrors } from '../../../core/utils/form-error.util';
                 <app-icon name="help-circle" [size]="24" color="var(--color-text-secondary)"></app-icon>
                 <p>Aucun quiz n'est actuellement assigné à cette classe.</p>
                 @if (getClassPermissions(selectedClass).canMutate) {
-                  <button class="btn btn-outline btn-sm" (click)="showAssignQuizModal = true">
+                  <button class="btn btn-outline btn-sm" (click)="openAssignQuiz()">
                     Choisir un quiz à assigner
                   </button>
                 }
@@ -536,6 +538,12 @@ import { extractFieldErrors } from '../../../core/utils/form-error.util';
                     <div class="mini-body">
                       <h4 class="mini-title">{{ q.title }}</h4>
                       <span class="mini-meta">{{ q.questionsCount }} Qs • {{ q.participationsCount }} joués</span>
+                      @for (label of quizSubjects(q.id); track label) {
+                        <span class="mini-subject" [title]="'Matière : ' + label">
+                          <app-icon name="book-open" [size]="11"></app-icon>
+                          <span>{{ label }}</span>
+                        </span>
+                      }
                     </div>
                     <div class="mini-actions">
                       <button class="btn btn-primary btn-sm btn-full" (click)="activeTestQuiz = q">
@@ -543,7 +551,7 @@ import { extractFieldErrors } from '../../../core/utils/form-error.util';
                         <span>Tester</span>
                       </button>
                       @if (getClassPermissions(selectedClass).canMutate) {
-                        <button class="btn btn-outline btn-sm btn-icon" (click)="unassignQuiz(q.id)" title="Désassigner" style="color: var(--color-danger);">
+                        <button class="btn btn-outline btn-sm btn-icon" (click)="unassignQuiz(q)" title="Retirer de la classe" style="color: var(--color-danger);">
                           <app-icon name="trash" [size]="13" color="var(--color-danger)"></app-icon>
                         </button>
                       }
@@ -899,9 +907,33 @@ import { extractFieldErrors } from '../../../core/utils/form-error.util';
               <button class="close-x" (click)="showAssignQuizModal = false">✕</button>
             </div>
 
+            <!-- Un quiz de la classe est toujours rattaché à une matière d'une UE -->
+            <div class="assign-subject">
+              @if (!programReady()) {
+                <p class="body-small">Chargement des matières de la classe...</p>
+              } @else if (assignableSubjects().length === 0) {
+                <p class="assign-subject-info">
+                  <app-icon name="help-circle" [size]="14"></app-icon>
+                  <span>Cette classe n'a pas encore de matière : le quiz sera rangé dans « Matière par défaut » (UE par défaut), que vous pourrez renommer dans le programme ci-dessus.</span>
+                </p>
+              } @else {
+                <label class="input-label" for="assign-subject">Matière du quiz *</label>
+                <select id="assign-subject" class="select-field input-field" [ngModel]="assignSubjectId()" (ngModelChange)="assignSubjectId.set($event); assignError.set('')">
+                  <option value="">Choisir une matière...</option>
+                  @for (s of assignableSubjects(); track s.id) {
+                    <option [value]="s.id">{{ s.label }}</option>
+                  }
+                </select>
+                @if (assignError()) { <p class="assign-error">{{ assignError() }}</p> }
+              }
+            </div>
+
             <div class="quiz-picker-list">
+              @if (availableQuizzes().length === 0) {
+                <p class="body-small">Tous vos quiz sont déjà assignés à cette classe.</p>
+              }
               @for (q of availableQuizzes(); track q.id) {
-                <div class="picker-item" (click)="assignQuiz(q.id)">
+                <div class="picker-item" [class.disabled]="!programReady()" (click)="assignQuiz(q.id)">
                   <img [src]="q.coverImage" class="picker-thumb">
                   <div class="picker-info">
                     <strong style="font-size: 13px;">{{ q.title }}</strong>
@@ -1701,6 +1733,20 @@ import { extractFieldErrors } from '../../../core/utils/form-error.util';
 
         .mini-title { font-size: 12px; font-weight: 800; color: var(--color-navy); margin: 0; line-height: 1.3; }
         .mini-meta { font-size: 10px; color: var(--color-text-secondary); }
+        .mini-subject {
+          display: inline-flex;
+          align-items: center;
+          gap: 4px;
+          align-self: flex-start;
+          max-width: 100%;
+          padding: 2px 7px;
+          border-radius: 999px;
+          background: var(--color-navy-light);
+          color: var(--color-navy);
+          font-size: 10px;
+          font-weight: 700;
+          span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        }
 
         .mini-features {
           display: flex;
@@ -1727,6 +1773,27 @@ import { extractFieldErrors } from '../../../core/utils/form-error.util';
       }
     }
 
+    .assign-subject {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      margin-bottom: 14px;
+
+      .assign-subject-info {
+        display: flex;
+        gap: 8px;
+        align-items: flex-start;
+        margin: 0;
+        padding: 10px 12px;
+        border-radius: var(--radius-sm);
+        background: var(--color-navy-light);
+        color: var(--color-navy);
+        font-size: 12.5px;
+        line-height: 1.45;
+      }
+      .assign-error { margin: 0; color: var(--color-danger); font-size: 12px; font-weight: 600; }
+    }
+
     .quiz-picker-list {
       display: flex;
       flex-direction: column;
@@ -1745,6 +1812,7 @@ import { extractFieldErrors } from '../../../core/utils/form-error.util';
         transition: background 0.15s ease;
 
         &:hover { background: var(--color-navy-light); }
+        &.disabled { opacity: 0.5; pointer-events: none; }
         .picker-thumb { width: 40px; height: 40px; border-radius: var(--radius-xs); object-fit: cover; }
         .picker-info { flex: 1; display: flex; flex-direction: column; }
       }
@@ -1847,6 +1915,12 @@ export class ClassManageComponent {
   showAddStudentModal = false;
   showInviteModal = false;
   showAssignQuizModal = false;
+
+  // Programme (UE / matières) de la classe ouverte, fourni par <app-class-program>
+  classProgram = signal<ClassProgram | null>(null);
+  programRefresh = signal(0);
+  assignSubjectId = signal('');
+  assignError = signal('');
   showAssignCourseModal = false;
 
   inviteEmails = '';
@@ -2071,15 +2145,70 @@ export class ClassManageComponent {
     return this.allQuizzes().filter(q => !this.selectedClass?.assignedQuizIds.includes(q.id));
   }
 
-  async assignQuiz(quizId: string) {
-    if (!this.selectedClass) return;
-    const ok = await this.classService.assignQuizToClass(this.selectedClass.id, quizId);
-    if (ok) this.showAssignQuizModal = false;
+  /** Le programme affiché (chargé ou modifié) : une suppression d'UE ou de matière a pu retirer des quiz de la classe. */
+  onProgramChange(program: ClassProgram) {
+    this.classProgram.set(program);
+    const c = this.selectedClass;
+    if (!c || program.classId !== c.id) return;
+    const linked = new Set(program.units.flatMap(u => u.subjects.flatMap(s => s.quizIds ?? [])));
+    if (c.assignedQuizIds.some(id => !linked.has(id))) {
+      this.classService.loadClasses();
+    }
   }
 
-  async unassignQuiz(quizId: string) {
+  programReady(): boolean {
+    return !!this.selectedClass && this.classProgram()?.classId === this.selectedClass.id;
+  }
+
+  assignableSubjects(): { id: string; label: string }[] {
+    if (!this.programReady()) return [];
+    return this.classProgram()!.units.flatMap(u => u.subjects.map(s => ({ id: s.id, label: `${u.code || u.title} — ${s.title}` })));
+  }
+
+  /** Matières (« UE — Matière ») auxquelles le quiz est rattaché dans la classe ouverte. */
+  quizSubjects(quizId: string): string[] {
+    if (!this.programReady()) return [];
+    return this.classProgram()!.units.flatMap(u => u.subjects
+      .filter(s => (s.quizIds ?? []).includes(quizId))
+      .map(s => `${u.code || u.title} — ${s.title}`));
+  }
+
+  openAssignQuiz() {
+    const subjects = this.assignableSubjects();
+    this.assignSubjectId.set(subjects.length === 1 ? subjects[0].id : '');
+    this.assignError.set('');
+    this.showAssignQuizModal = true;
+  }
+
+  async assignQuiz(quizId: string) {
+    if (!this.selectedClass || !this.programReady()) return;
+    const subjectId = this.assignSubjectId();
+    if (this.assignableSubjects().length > 0 && !subjectId) {
+      this.assignError.set('Choisissez d\'abord la matière du quiz.');
+      return;
+    }
+    // Sans matière dans la classe, le serveur range le quiz dans « Matière par défaut »
+    const ok = await this.classService.assignQuizToClass(this.selectedClass.id, quizId, subjectId || null);
+    if (ok) {
+      this.showAssignQuizModal = false;
+      this.programRefresh.update(n => n + 1);
+    }
+  }
+
+  async unassignQuiz(quiz: Quiz) {
     if (!this.selectedClass) return;
-    await this.classService.unassignQuizFromClass(this.selectedClass.id, quizId);
+    const ok = await this.confirmService.confirm({
+      title: 'Retirer le quiz de la classe',
+      message: `Le quiz « ${quiz.title} » ne sera plus proposé aux élèves de cette classe et sera retiré de sa matière.`,
+      confirmText: 'Retirer',
+      cancelText: 'Annuler',
+      variant: 'danger',
+      icon: 'trash'
+    });
+    if (!ok || !this.selectedClass) return;
+    if (await this.classService.unassignQuizFromClass(this.selectedClass.id, quiz.id)) {
+      this.programRefresh.update(n => n + 1);
+    }
   }
 
   getAssignedCourses(): Course[] {

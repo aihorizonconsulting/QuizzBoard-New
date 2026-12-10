@@ -22,6 +22,10 @@ export interface ProgramSubject {
   coursesCount: number;
   /** L'utilisateur connecté est affecté à cette matière. */
   mine: boolean;
+  /** Quiz rattachés (tout quiz assigné à la classe est dans au moins une matière). */
+  quizIds: string[];
+  /** Matière par défaut de la classe (« UE par défaut ») : reçoit les quiz assignés sans choix de matière. */
+  defaultSubject: boolean;
 }
 
 export interface TeachingUnit {

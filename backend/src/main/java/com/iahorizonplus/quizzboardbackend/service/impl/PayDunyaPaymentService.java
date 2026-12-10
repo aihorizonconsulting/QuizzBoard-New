@@ -32,6 +32,7 @@ public class PayDunyaPaymentService {
     private final TransactionRepository transactionRepository;
     private final PaymentSettlementService paymentSettlementService;
     private final SmtpEmailService emailService;
+    private final PayDunyaGatewayStatus gatewayStatus;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     // Paiement simulé : uniquement sur un environnement de test sans clés PayDunya (jamais en production)
@@ -42,6 +43,9 @@ public class PayDunyaPaymentService {
     private String appBaseUrl;
 
     static final String SIMULATION_TOKEN_PREFIX = "SIM-";
+    /** Problème de configuration du serveur : l'utilisateur n'y peut rien, le détail est dans les journaux. */
+    static final String UNAVAILABLE_MESSAGE = "Le paiement PayDunya est momentanément indisponible : aucun montant n'a été débité. "
+            + "Réessayez un peu plus tard ou contactez le support QuizzBoard.";
     private final RestTemplate restTemplate = new RestTemplate();
 
     /**
@@ -69,7 +73,8 @@ public class PayDunyaPaymentService {
         if (!payDunyaConfig.isConfigured()) {
             transaction.setStatus(PaymentStatus.FAILED);
             transactionRepository.save(transaction);
-            throw new BadRequestException("paydunya", "PayDunya n'est pas configuré avec une Master Key réelle valide sur le serveur.");
+            log.error("Paiement PayDunya impossible : clés PayDunya absentes ou factices sur le serveur (PAYDUNYA_MASTER_KEY / PAYDUNYA_PRIVATE_KEY / PAYDUNYA_TOKEN).");
+            throw new BadRequestException("paydunya", UNAVAILABLE_MESSAGE);
         }
 
         try {
@@ -82,9 +87,10 @@ public class PayDunyaPaymentService {
             headers.set("PAYDUNYA-PRIVATE-KEY", payDunyaConfig.getPrivateKey());
             headers.set("PAYDUNYA-TOKEN", payDunyaConfig.getToken());
 
+            // Libellé affiché par PayDunya (page de paiement et reçu) : celui du forfait réellement payé
             Map<String, Object> invoice = Map.of(
                     "total_amount", amountFcfa.intValue(),
-                    "description", "Abonnement QuizzBoard STARTER - Accès Illimité"
+                    "description", checkoutDescription(transaction.getPlan())
             );
 
             Map<String, Object> store = Map.of(
@@ -124,6 +130,7 @@ public class PayDunyaPaymentService {
 
                     transaction.setPaydunyaToken(invoiceToken);
                     transactionRepository.save(transaction);
+                    gatewayStatus.invoiceCreated();
 
                     log.info("Facture PayDunya créée avec succès : token={}, checkoutUrl={}", invoiceToken, checkoutUrl);
                     return new PaymentInitiateResponse(
@@ -155,15 +162,30 @@ public class PayDunyaPaymentService {
         throw new BadRequestException("paydunya", "PayDunya n'a pas pu créer la facture. Aucun paiement simulé n'est autorisé sur cet environnement.");
     }
 
+    static String checkoutDescription(String plan) {
+        boolean learnerPlan = "LEARNER_PLUS".equalsIgnoreCase(plan) || "LEARNER_MONTHLY".equalsIgnoreCase(plan);
+        return learnerPlan
+                ? "Abonnement QuizzBoard Apprenant Plus (mensuel)"
+                : "Abonnement QuizzBoard STARTER (mensuel)";
+    }
+
+    /**
+     * Message montré à l'utilisateur. Un refus des clés du serveur (« Private Key and Token combination is
+     * invalid », Master Key invalide...) n'est pas de son fait : on lui dit que le paiement est momentanément
+     * indisponible, le détail technique reste dans les journaux du serveur pour l'administrateur.
+     */
     private String resolveGatewayErrorMessage(JsonNode root) {
         String gatewayMessage = root.path("response_text").asText("");
-        if (gatewayMessage.toLowerCase().contains("invalid masterkey")) {
-            return "PayDunya refuse la transaction : la variable PAYDUNYA_MASTER_KEY du serveur est invalide. Renseignez la vraie Master Key PayDunya, pas la clé publique.";
+        String lower = gatewayMessage.toLowerCase();
+        if (lower.contains("key") || lower.contains("token") || lower.contains("api")) {
+            log.error("PayDunya refuse les clés du serveur (PAYDUNYA_MASTER_KEY / PAYDUNYA_PRIVATE_KEY / PAYDUNYA_TOKEN / PAYDUNYA_MODE) : {}", gatewayMessage);
+            gatewayStatus.keysRejected(gatewayMessage);
+            return UNAVAILABLE_MESSAGE;
         }
         if (!gatewayMessage.isBlank()) {
             return "PayDunya refuse la transaction : " + gatewayMessage;
         }
-        return "PayDunya refuse la création de facture. Vérifiez les clés et le mode PayDunya.";
+        return "PayDunya n'a pas pu créer la facture : aucun montant n'a été débité. Réessayez un peu plus tard.";
     }
 
     /**

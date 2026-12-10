@@ -47,6 +47,8 @@ public class PedagogyService {
     static final int MAX_TITLE_LENGTH = 150;
     static final int MAX_CODE_LENGTH = 30;
     static final int MAX_TEACHERS_PER_SUBJECT = 10;
+    static final String DEFAULT_UNIT_TITLE = "UE par défaut";
+    static final String DEFAULT_SUBJECT_TITLE = "Matière par défaut";
     private static final Pattern EMAIL = Pattern.compile("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$");
 
     private final ClasseRepository classeRepository;
@@ -114,10 +116,12 @@ public class PedagogyService {
         requireEditable(classe);
         List<Subject> subjects = subjectRepository.findByUnitIdOrderByPositionAscCreatedAtAsc(unitId);
         subjects.forEach(s -> notifyRemoval(s, classe, actor, "La matière « " + s.getTitle() + " » a été supprimée"));
+        Set<String> quizIds = subjects.stream().flatMap(s -> s.getQuizIds().stream()).collect(Collectors.toSet());
         subjectRepository.deleteAll(subjects);
         unitRepository.delete(unit);
         unitRepository.flush();
         renumberUnits(classe.getId());
+        withdrawUnlinkedQuizzes(classe, quizIds);
         return toProgram(classe, actor, true);
     }
 
@@ -184,9 +188,11 @@ public class PedagogyService {
         requireOwner(classe, actor);
         requireEditable(classe);
         notifyRemoval(subject, classe, actor, "La matière « " + subject.getTitle() + " » a été supprimée");
+        Set<String> quizIds = new HashSet<>(subject.getQuizIds());
         subjectRepository.delete(subject);
         subjectRepository.flush();
         renumberSubjects(subject.getUnitId());
+        withdrawUnlinkedQuizzes(classe, quizIds);
         return toProgram(classe, actor, true);
     }
 
@@ -353,16 +359,7 @@ public class PedagogyService {
             throw new ResourceNotFoundException("Ce quiz n'est pas rattaché à cette matière.");
         }
         subjectRepository.saveAndFlush(subject);
-        boolean usedElsewhere = subjectRepository.findByClassIdOrderByPositionAscCreatedAtAsc(classe.getId()).stream()
-                .anyMatch(s -> s.getQuizIds().contains(quizId));
-        if (!usedElsewhere) {
-            classe.getAssignedQuizIds().remove(quizId);
-            classeRepository.save(classe);
-            quizRepository.findById(quizId).ifPresent(q -> {
-                q.getAssignedClassIds().remove(classe.getId());
-                quizRepository.save(q);
-            });
-        }
+        withdrawUnlinkedQuizzes(classe, Set.of(quizId));
         return toDetail(subject, classe, actor, owner);
     }
 
@@ -426,6 +423,109 @@ public class PedagogyService {
                 && subjectRepository.existsByClassIdAndTeacherEmail(classId, key(user.getEmail()));
     }
 
+    // ------------------------------------------------------------------ Règle : quiz d'une classe ⇒ matière d'une UE
+
+    /**
+     * Rattache un quiz que l'on assigne à la classe : à la matière choisie (qui doit appartenir à la classe),
+     * sinon il garde sa matière actuelle, sinon il rejoint la matière par défaut de la classe (créée au besoin
+     * dans l'« UE par défaut »). Un quiz assigné à une classe est ainsi toujours dans une matière d'une UE.
+     */
+    @Transactional
+    public void placeQuizInProgram(Classe classe, String quizId, String subjectId) {
+        List<Subject> subjects = subjectRepository.findByClassIdOrderByPositionAscCreatedAtAsc(classe.getId());
+        if (!isBlank(subjectId)) {
+            Subject target = subjects.stream().filter(s -> s.getId().equals(subjectId)).findFirst()
+                    .orElseThrow(() -> new BadRequestException("subjectId", "Choisissez une matière de cette classe."));
+            target.getQuizIds().add(quizId);
+            subjectRepository.save(target);
+            return;
+        }
+        if (subjects.stream().anyMatch(s -> s.getQuizIds().contains(quizId))) return;
+        Subject fallback = defaultSubject(classe, subjects);
+        fallback.getQuizIds().add(quizId);
+        subjectRepository.save(fallback);
+    }
+
+    /** Le quiz est retiré de la classe : il quitte aussi les matières de cette classe. */
+    @Transactional
+    public void removeQuizFromClassProgram(String classId, String quizId) {
+        for (Subject s : subjectRepository.findByClassIdOrderByPositionAscCreatedAtAsc(classId)) {
+            if (s.getQuizIds().remove(quizId)) subjectRepository.save(s);
+        }
+    }
+
+    /** Le quiz est supprimé : il quitte toutes les matières. */
+    @Transactional
+    public void removeQuizEverywhere(String quizId) {
+        for (Subject s : subjectRepository.findByQuizId(quizId)) {
+            s.getQuizIds().remove(quizId);
+            subjectRepository.save(s);
+        }
+    }
+
+    /**
+     * Reprise de l'existant (au démarrage, sans effet si tout est déjà rangé) : les quiz assignés à une classe
+     * sans être rattachés à une de ses matières rejoignent sa matière par défaut. Retourne le nombre de quiz rangés.
+     */
+    @Transactional
+    public int placeUnlinkedClassQuizzes() {
+        int placed = 0;
+        for (Classe classe : classeRepository.findAll()) {
+            List<String> assigned = classe.getAssignedQuizIds();
+            if (assigned == null || assigned.isEmpty()) continue;
+            List<Subject> subjects = subjectRepository.findByClassIdOrderByPositionAscCreatedAtAsc(classe.getId());
+            Set<String> linked = subjects.stream().flatMap(s -> s.getQuizIds().stream()).collect(Collectors.toSet());
+            Set<String> existing = ids(quizRepository.findAllById(new HashSet<>(assigned)), Quiz::getId);
+            List<String> unlinked = assigned.stream()
+                    .filter(id -> existing.contains(id) && !linked.contains(id))
+                    .distinct()
+                    .toList();
+            if (unlinked.isEmpty()) continue;
+            Subject fallback = defaultSubject(classe, subjects);
+            fallback.getQuizIds().addAll(unlinked);
+            subjectRepository.save(fallback);
+            placed += unlinked.size();
+            log.info("Classe {} : {} quiz rangé(s) dans « {} ».", classe.getId(), unlinked.size(), fallback.getTitle());
+        }
+        return placed;
+    }
+
+    /** Les quiz qui ne sont plus dans aucune matière de la classe ne sont plus proposés à la classe. */
+    private void withdrawUnlinkedQuizzes(Classe classe, Collection<String> quizIds) {
+        if (quizIds.isEmpty()) return;
+        Set<String> stillLinked = subjectRepository.findByClassIdOrderByPositionAscCreatedAtAsc(classe.getId()).stream()
+                .flatMap(s -> s.getQuizIds().stream())
+                .collect(Collectors.toSet());
+        List<String> withdrawn = quizIds.stream().filter(id -> !stillLinked.contains(id)).toList();
+        if (withdrawn.isEmpty()) return;
+        classe.getAssignedQuizIds().removeAll(withdrawn);
+        classeRepository.save(classe);
+        for (Quiz quiz : quizRepository.findAllById(withdrawn)) {
+            if (quiz.getAssignedClassIds().remove(classe.getId())) quizRepository.save(quiz);
+        }
+    }
+
+    private Subject defaultSubject(Classe classe, List<Subject> subjects) {
+        Optional<Subject> existing = subjects.stream().filter(s -> Boolean.TRUE.equals(s.getDefaultSubject())).findFirst();
+        if (existing.isPresent()) return existing.get();
+        TeachingUnit unit = new TeachingUnit();
+        unit.setClassId(classe.getId());
+        unit.setTitle(DEFAULT_UNIT_TITLE);
+        unit.setCredits(0);
+        unit.setCoefficient(1.0);
+        unit.setPosition((int) unitRepository.countByClassId(classe.getId()));
+        unit = unitRepository.save(unit);
+        Subject subject = new Subject();
+        subject.setUnitId(unit.getId());
+        subject.setClassId(classe.getId());
+        subject.setTitle(DEFAULT_SUBJECT_TITLE);
+        subject.setCoefficient(1.0);
+        subject.setHours(0);
+        subject.setPosition(0);
+        subject.setDefaultSubject(true);
+        return subjectRepository.save(subject);
+    }
+
     /** Suppression d'une classe : ses UE et matières disparaissent avec elle. */
     @Transactional
     public void deleteProgramOfClass(Classe classe, User actor) {
@@ -471,7 +571,8 @@ public class PedagogyService {
                     visibleEmail, u != null ? u.getAvatarUrl() : null, registered);
         }).toList();
         return new SubjectItem(s.getId(), s.getUnitId(), s.getClassId(), s.getTitle(), s.getCoefficient(), s.getHours(),
-                s.getPosition(), list, s.getQuizIds().size(), s.getCourseIds().size(), s.getTeacherEmails().contains(me));
+                s.getPosition(), list, s.getQuizIds().size(), s.getCourseIds().size(), s.getTeacherEmails().contains(me),
+                List.copyOf(s.getQuizIds()), Boolean.TRUE.equals(s.getDefaultSubject()));
     }
 
     private SubjectDetail toDetail(Subject subject, Classe classe, User actor, boolean owner) {

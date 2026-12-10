@@ -1,4 +1,4 @@
-import { Component, inject, OnInit, ChangeDetectorRef } from '@angular/core';
+import { Component, computed, inject, OnInit, ChangeDetectorRef } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { SubscriptionService } from '../../../core/services/subscription.service';
 import { AuthService } from '../../../core/services/auth.service';
@@ -44,7 +44,7 @@ import { IconComponent } from '../../../shared/components/icon/icon.component';
 
       <!-- PRICING CARDS -->
       <section class="pricing-cards-section">
-        <div class="pricing-grid">
+        <div class="pricing-grid" [class.two-plans]="plans().length === 2" [class.one-plan]="plans().length === 1">
           @for (plan of plans(); track plan.id) {
             <div class="pricing-card card" [class.card-featured]="plan.isPopular" [class.card-current]="isCurrentPlan(plan)">
               @if (isCurrentPlan(plan)) {
@@ -176,6 +176,15 @@ import { IconComponent } from '../../../shared/components/icon/icon.component';
       max-width: 1120px;
       margin: 0 auto;
       align-items: stretch;
+    }
+    /* Utilisateur connecté : les forfaits de son profil */
+    .pricing-grid.one-plan {
+      grid-template-columns: minmax(0, 1fr);
+      max-width: 420px;
+    }
+    .pricing-grid.two-plans {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      max-width: 760px;
     }
 
     .pricing-card {
@@ -329,7 +338,8 @@ import { IconComponent } from '../../../shared/components/icon/icon.component';
     }
 
     @media (max-width: 700px) {
-      .pricing-grid {
+      .pricing-grid,
+      .pricing-grid.two-plans {
         grid-template-columns: 1fr;
       }
     }
@@ -344,7 +354,19 @@ export class PricingComponent implements OnInit {
 
   billingCycle: 'MONTHLY' | 'YEARLY' = 'MONTHLY';
   currency: 'FCFA' | 'USD' = 'FCFA';
-  plans = this.subService.getPlans();
+  private allPlans = this.subService.getPlans();
+
+  /**
+   * Un visiteur voit tous les forfaits ; un utilisateur connecté ne voit que ceux de son profil
+   * (un formateur qui payait Apprenant Plus restait au forfait gratuit, et inversement). Le forfait
+   * « Formateur Free » ne concerne pas les apprenants, gratuits par défaut.
+   */
+  plans = computed(() => {
+    const plans = this.allPlans();
+    if (this.authService.isCreator()) return plans.filter(p => p.id !== 'LEARNER_PLUS');
+    if (this.authService.isLearner()) return plans.filter(p => p.id === 'LEARNER_PLUS');
+    return plans;
+  });
 
   ngOnInit() {
     this.route.queryParams.subscribe(params => {

@@ -127,9 +127,11 @@ export class ClasseService {
     }
   }
 
-  async assignQuizToClass(classId: string, quizId: string): Promise<boolean> {
+  /** subjectId : matière de la classe où ranger le quiz (null : matière par défaut, créée au besoin). */
+  async assignQuizToClass(classId: string, quizId: string, subjectId: string | null = null): Promise<boolean> {
     try {
-      const saved = await firstValueFrom(this.http.put<Classe>(`${this.baseUrl}/${classId}/quizzes/${quizId}`, {}));
+      const options = subjectId ? { params: { subjectId } } : {};
+      const saved = await firstValueFrom(this.http.put<Classe>(`${this.baseUrl}/${classId}/quizzes/${quizId}`, {}, options));
       this.upsert(saved);
       this.toast.success('Quiz assigné à la classe.');
       return true;
